@@ -42,6 +42,23 @@ type Filters struct {
 	// OpenNow narrows to scholarships currently inside their application window.
 	OpenNow *bool
 
+	// --- Page-spec filters ---
+
+	// Nationality is the student's nationality (ISO code). Matches
+	// scholarships open to all countries, listing it under "only", or not
+	// listing it under "except". Rows with no nationality info don't match.
+	Nationality string
+	// HostCountries matches scholarships where you can study in any of them.
+	HostCountries []string
+	// FundingTypes / DeadlineTypes / ApplicationStatuses / ApplicationTypes
+	// are multi-value (OR within a facet).
+	FundingTypes        []string
+	DeadlineTypes       []string
+	ApplicationStatuses []string
+	ApplicationTypes    []string
+	// Covers lists coverage items that must be marked "covered".
+	Covers []string
+
 	// Status is the lifecycle filter. Empty is interpreted by the handler
 	// (forced to "published" for non-admin callers).
 	Status     string
@@ -64,6 +81,10 @@ func (f Filters) Empty() bool {
 		return false
 	}
 	if f.DeadlineBefore != nil || f.DeadlineAfter != nil || f.OpenNow != nil {
+		return false
+	}
+	if f.Nationality != "" || len(f.HostCountries)+len(f.FundingTypes)+len(f.DeadlineTypes)+
+		len(f.ApplicationStatuses)+len(f.ApplicationTypes)+len(f.Covers) > 0 {
 		return false
 	}
 	return f.Status == "" && f.IsPopular == nil && f.IsFeatured == nil
@@ -95,6 +116,20 @@ func ParseFilters(q url.Values) Filters {
 	f.DeadlineBefore = parseTimePtr(q.Get("deadline_before"))
 	f.DeadlineAfter = parseTimePtr(q.Get("deadline_after"))
 	f.OpenNow = parseBoolPtr(q.Get("open_now"))
+
+	if n := normalizeCountryCodes([]string{q.Get("nationality")}); len(n) == 1 {
+		f.Nationality = n[0]
+	}
+	hostValues := splitCSV(q.Get("host_countries"))
+	if v := q.Get("host_country"); v != "" {
+		hostValues = append(hostValues, v)
+	}
+	f.HostCountries = normalizeCountryCodes(hostValues)
+	f.FundingTypes = keepAllowed(splitCSV(q.Get("funding_type")), fundingTypeOptions)
+	f.DeadlineTypes = keepAllowed(splitCSV(q.Get("deadline_type")), deadlineTypeOptions)
+	f.ApplicationStatuses = keepAllowed(splitCSV(q.Get("application_status")), applicationStatusOptions)
+	f.ApplicationTypes = keepAllowed(splitCSV(q.Get("application_type")), applicationTypeOptions)
+	f.Covers = keepAllowed(splitCSV(q.Get("covers")), coverageItemOptions)
 
 	f.IsPopular = parseBoolPtr(q.Get("is_popular"))
 	f.IsFeatured = parseBoolPtr(q.Get("is_featured"))
@@ -136,6 +171,28 @@ func splitCSV(csv string) []string {
 	for _, p := range parts {
 		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// keepAllowed drops values that aren't one of the options, so a typo narrows
+// nothing instead of matching nothing.
+func keepAllowed(values []string, options []Option) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(options))
+	for _, o := range options {
+		allowed[o.Value] = struct{}{}
+	}
+	out := values[:0]
+	for _, v := range values {
+		if _, ok := allowed[v]; ok {
+			out = append(out, v)
 		}
 	}
 	if len(out) == 0 {
@@ -191,18 +248,21 @@ func normalizeStatus(s string) string {
 	return s
 }
 
-// providerTypes is the static Provider Type dropdown, surfaced by /lookups.
-var providerTypes = []string{"College/University", "Corporation", "NGO", "Government"}
-
 // Slug → DB-name maps. Keep in sync with
 // internal/db/migrations/20260928000002_seed_scholarship_lookup_data.up.sql
 // (and, for majors, the university seed migration).
 
 var educationLevelSlugToName = map[string]string{
-	"high-school-senior": "High School Senior",
-	"undergraduate":      "Undergraduate",
-	"graduate":           "Graduate",
-	"phd":                "Ph.D.",
+	"school-leaver":   "School leaver",
+	"undergraduate":   "Undergraduate",
+	"masters":         "Master's",
+	"phd":             "Ph.D.",
+	"postdoc":         "Postdoc / Research",
+	"short-course":    "Short course / Exchange",
+	"language-course": "Language course",
+	// Old slugs, kept so existing links keep working.
+	"high-school-senior": "School leaver",
+	"graduate":           "Master's",
 }
 
 var demographicSlugToName = map[string]string{
@@ -229,8 +289,13 @@ var majorSlugToName = map[string]string{
 }
 
 var providerTypeSlugToName = map[string]string{
-	"college-university": "College/University",
-	"corporation":        "Corporation",
-	"ngo":                "NGO",
-	"government":         "Government",
+	"government":        "Government",
+	"university":        "University",
+	"foundation":        "Foundation / Non-profit",
+	"company":           "Company",
+	"intergovernmental": "Intergovernmental / EU",
+	// Old slugs, kept so existing links keep working.
+	"college-university": "University",
+	"corporation":        "Company",
+	"ngo":                "Foundation / Non-profit",
 }

@@ -242,23 +242,8 @@ func (r *repository) RemoveScholarship(ctx context.Context, userID, scholarshipI
 	})
 }
 
-const listScholarshipsSQL = `
-SELECT
-    s.id,
-    s.title,
-    s.slug,
-    s.award_amount,
-    COALESCE(s.logo, '')          AS logo,
-    COALESCE(s.provider_type, '') AS provider_type,
-    COALESCE(s.provider_name, '') AS provider_name,
-    COALESCE(s.country, '')       AS country,
-    s.application_deadline,
-    COALESCE(s.min_gpa, 0)::float8 AS min_gpa,
-    s.requires_financial_need,
-    s.essay_required,
-    s.is_renewable,
-    s.is_popular,
-    s.is_featured
+var listScholarshipsSQL = `
+SELECT ` + scholarship.ListItemColumns + `
 FROM scholarship_favorites sf
 JOIN scholarships s ON s.id = sf.scholarship_id
 WHERE sf.user_id = $1
@@ -280,14 +265,8 @@ func (r *repository) ListScholarships(ctx context.Context, userID string, q pagi
 
 	items := []scholarship.ScholarshipListItem{}
 	for rows.Next() {
-		var s scholarship.ScholarshipListItem
-		if err := rows.Scan(
-			&s.ID, &s.Title, &s.Slug, &s.AwardAmount,
-			&s.Logo, &s.ProviderType, &s.ProviderName, &s.Country,
-			&s.ApplicationDeadline, &s.MinGpa,
-			&s.RequiresFinancialNeed, &s.EssayRequired, &s.IsRenewable,
-			&s.IsPopular, &s.IsFeatured,
-		); err != nil {
+		s, err := scholarship.ScanListItem(rows)
+		if err != nil {
 			return nil, 0, fmt.Errorf("scan favorited scholarship: %w", err)
 		}
 		items = append(items, s)

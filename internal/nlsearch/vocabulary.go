@@ -226,10 +226,13 @@ var testingPolicyNames = []string{
 var transcriptRequirementNames = []string{"none", "official", "unofficial"}
 
 var educationLevelNames = []string{
-	"High School Senior",
+	"School leaver",
 	"Undergraduate",
-	"Graduate",
+	"Master's",
 	"Ph.D.",
+	"Postdoc / Research",
+	"Short course / Exchange",
+	"Language course",
 }
 
 var demographicNames = []string{
@@ -472,7 +475,7 @@ var scholarshipEntity = &Entity{
 		},
 		{
 			Name:   "provider_type",
-			Label:  "the type of provider offering the scholarship, for example Government, Corporation, NGO or Foundation",
+			Label:  "the type of provider offering the scholarship: Government, University, Foundation / Non-profit, Company, or Intergovernmental / EU",
 			Kind:   KindString,
 			Ops:    []Op{OpEq, OpNe},
 			Column: "s.provider_type",

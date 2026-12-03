@@ -16,9 +16,12 @@ import (
 )
 
 type lookupIDs struct {
-	EducationLevelIDs []string
-	MajorIDs          []string
-	DemographicIDs    []string
+	EducationLevelIDs     []string
+	MajorIDs              []string
+	DemographicIDs        []string
+	HostUniversityIDs     []string
+	RelatedScholarshipIDs []string
+	RelatedProgramIDs     []string
 }
 
 type ScholarshipRepository interface {
@@ -26,6 +29,7 @@ type ScholarshipRepository interface {
 	Patch(ctx context.Context, id string, req *UpdateScholarshipRequest) (sqlc.Scholarship, error)
 	Get(ctx context.Context, q pagination.Query, f Filters) ([]ScholarshipListItem, int64, error)
 	GetByID(ctx context.Context, id string) (sqlc.Scholarship, error)
+	GetBySlug(ctx context.Context, slug string) (sqlc.Scholarship, error)
 	Delete(ctx context.Context, id string) error
 	Search(ctx context.Context, q string) ([]sqlc.SearchScholarshipsRow, error)
 	Publish(ctx context.Context, id string) (sqlc.Scholarship, error)
@@ -33,6 +37,10 @@ type ScholarshipRepository interface {
 	GetScholarshipEducationLevels(ctx context.Context, scholarshipID string) ([]sqlc.EducationLevel, error)
 	GetScholarshipMajors(ctx context.Context, scholarshipID string) ([]sqlc.Major, error)
 	GetScholarshipDemographics(ctx context.Context, scholarshipID string) ([]sqlc.Demographic, error)
+	GetScholarshipHostUniversities(ctx context.Context, scholarshipID string) ([]sqlc.GetScholarshipHostUniversitiesRow, error)
+	GetScholarshipRelatedScholarships(ctx context.Context, scholarshipID string) ([]RelatedScholarshipResponse, error)
+	GetSimilarScholarships(ctx context.Context, scholarshipID string, limit int32) ([]RelatedScholarshipResponse, error)
+	GetScholarshipRelatedPrograms(ctx context.Context, scholarshipID string) ([]sqlc.GetScholarshipRelatedProgramsRow, error)
 
 	GetEducationLevels(ctx context.Context) ([]sqlc.EducationLevel, error)
 	GetDemographics(ctx context.Context) ([]sqlc.Demographic, error)
@@ -110,6 +118,30 @@ func (r *scholarshipRepository) Create(ctx context.Context, params sqlc.CreateSc
 			return sqlc.Scholarship{}, err
 		}
 	}
+	if len(ids.HostUniversityIDs) > 0 {
+		if err = q.InsertScholarshipHostUniversities(ctx, sqlc.InsertScholarshipHostUniversitiesParams{
+			ScholarshipID: row.ID,
+			Column2:       ids.HostUniversityIDs,
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
+	if len(ids.RelatedScholarshipIDs) > 0 {
+		if err = q.InsertScholarshipRelatedScholarships(ctx, sqlc.InsertScholarshipRelatedScholarshipsParams{
+			ScholarshipID: row.ID,
+			Column2:       ids.RelatedScholarshipIDs,
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
+	if len(ids.RelatedProgramIDs) > 0 {
+		if err = q.InsertScholarshipRelatedPrograms(ctx, sqlc.InsertScholarshipRelatedProgramsParams{
+			ScholarshipID: row.ID,
+			Column2:       ids.RelatedProgramIDs,
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
 
 	if err = tx.Commit(ctx); err != nil {
 		return sqlc.Scholarship{}, err
@@ -125,6 +157,17 @@ func (r *scholarshipRepository) GetByID(ctx context.Context, id string) (sqlc.Sc
 		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return sqlc.Scholarship{}, errs.ErrNotFound
+		}
+		return sqlc.Scholarship{}, err
+	}
+	return row, nil
+}
+
+func (r *scholarshipRepository) GetBySlug(ctx context.Context, slug string) (sqlc.Scholarship, error) {
+	row, err := r.queries.GetScholarshipBySlug(ctx, slug)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return sqlc.Scholarship{}, errs.ErrNotFound
 		}
 		return sqlc.Scholarship{}, err
@@ -180,8 +223,8 @@ func (r *scholarshipRepository) Get(ctx context.Context, q pagination.Query, f F
 
 	listArgs := append(append([]any{}, args...), q.Limit(), q.Offset())
 	listSQL := fmt.Sprintf(
-		"SELECT s.id, s.title, s.slug, s.award_amount, COALESCE(s.logo, '') AS logo, COALESCE(s.provider_type, '') AS provider_type, COALESCE(s.provider_name, '') AS provider_name, COALESCE(s.country, '') AS country, s.application_deadline, COALESCE(s.min_gpa, 0)::float8 AS min_gpa, s.requires_financial_need, s.essay_required, s.is_renewable, s.is_popular, s.is_featured FROM scholarships s WHERE 1=1%s ORDER BY s.created_at DESC LIMIT $%d OFFSET $%d",
-		where, len(listArgs)-1, len(listArgs),
+		"SELECT %s FROM scholarships s WHERE 1=1%s ORDER BY s.created_at DESC LIMIT $%d OFFSET $%d",
+		ListItemColumns, where, len(listArgs)-1, len(listArgs),
 	)
 
 	rows, err := r.pool.Query(ctx, listSQL, listArgs...)
@@ -197,17 +240,56 @@ func (r *scholarshipRepository) Get(ctx context.Context, q pagination.Query, f F
 	return items, total, nil
 }
 
+// ListItemColumns is the SELECT list for ScholarshipListItem over the alias
+// "s". Shared with the favorites list so both cards carry the same fields;
+// pair it with ScanListItem.
+const ListItemColumns = `s.id, s.title, s.slug, s.award_amount,
+    COALESCE(s.logo, '') AS logo,
+    COALESCE(s.provider_type, '') AS provider_type,
+    COALESCE(s.provider_name, '') AS provider_name,
+    COALESCE(s.country, '') AS country,
+    s.application_deadline,
+    COALESCE(s.min_gpa, 0)::float8 AS min_gpa,
+    s.requires_financial_need, s.essay_required, s.is_renewable,
+    s.is_popular, s.is_featured,
+    COALESCE(s.cover_image, '') AS cover_image,
+    s.host_countries,
+    COALESCE(s.funding_type, '') AS funding_type,
+    s.coverage,
+    s.deadline_type,
+    ` + applicationStatusSQL + ` AS application_status,
+    COALESCE(s.nationality_scope, '') AS nationality_scope,
+    COALESCE(s.duration, '') AS duration,
+    to_char(s.last_verified_on, 'YYYY-MM-DD') AS last_verified_on`
+
+// ScanListItem scans one row selected with ListItemColumns.
+func ScanListItem(rows pgx.Rows) (ScholarshipListItem, error) {
+	var s ScholarshipListItem
+	var coverage []byte
+	if err := rows.Scan(
+		&s.ID, &s.Title, &s.Slug, &s.AwardAmount,
+		&s.Logo, &s.ProviderType, &s.ProviderName, &s.Country,
+		&s.ApplicationDeadline, &s.MinGpa,
+		&s.RequiresFinancialNeed, &s.EssayRequired, &s.IsRenewable,
+		&s.IsPopular, &s.IsFeatured,
+		&s.CoverImage, &s.HostCountries, &s.FundingType, &coverage,
+		&s.DeadlineType, &s.ApplicationStatus, &s.NationalityScope,
+		&s.Duration, &s.LastVerifiedOn,
+	); err != nil {
+		return s, err
+	}
+	s.HostCountries = nonNil(s.HostCountries)
+	if s.FundingType == "" {
+		s.FundingType = deriveFundingType(unmarshalJSONList[CoverageItem](coverage))
+	}
+	return s, nil
+}
+
 func collectScholarships(rows pgx.Rows) ([]ScholarshipListItem, error) {
 	items := []ScholarshipListItem{}
 	for rows.Next() {
-		var s ScholarshipListItem
-		if err := rows.Scan(
-			&s.ID, &s.Title, &s.Slug, &s.AwardAmount,
-			&s.Logo, &s.ProviderType, &s.ProviderName, &s.Country,
-			&s.ApplicationDeadline, &s.MinGpa,
-			&s.RequiresFinancialNeed, &s.EssayRequired, &s.IsRenewable,
-			&s.IsPopular, &s.IsFeatured,
-		); err != nil {
+		s, err := ScanListItem(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, s)
@@ -252,7 +334,35 @@ func buildScholarshipsWhere(f Filters) (string, []any) {
 		countryValues = append(countryValues, f.Country)
 	}
 	if len(countryValues) > 0 {
-		add("s.country = ANY($%d::text[])", countryValues)
+		// Matches the legacy free-text country column or the new
+		// host_countries codes, so old and new rows both filter correctly.
+		args = append(args, countryValues, normalizeCountryCodes(countryValues))
+		clauses = append(clauses, fmt.Sprintf(
+			"(s.country = ANY($%d::text[]) OR s.host_countries && $%d::text[])", len(args)-1, len(args),
+		))
+	}
+	if len(f.HostCountries) > 0 {
+		add("s.host_countries && $%d::text[]", f.HostCountries)
+	}
+	if f.Nationality != "" {
+		add("(s.nationality_scope = 'all' OR (s.nationality_scope = 'only' AND $%[1]d = ANY(s.nationality_countries)) OR (s.nationality_scope = 'except' AND NOT ($%[1]d = ANY(s.nationality_countries))))", f.Nationality)
+	}
+	if len(f.FundingTypes) > 0 {
+		// Rows without a stored funding type are matched on the coverage they
+		// would derive to, which only Go knows; keep the SQL to stored values.
+		add("s.funding_type = ANY($%d::text[])", f.FundingTypes)
+	}
+	if len(f.DeadlineTypes) > 0 {
+		add("s.deadline_type = ANY($%d::text[])", f.DeadlineTypes)
+	}
+	if len(f.ApplicationTypes) > 0 {
+		add("s.application_type = ANY($%d::text[])", f.ApplicationTypes)
+	}
+	if len(f.ApplicationStatuses) > 0 {
+		add(applicationStatusSQL+" = ANY($%d::text[])", f.ApplicationStatuses)
+	}
+	for _, item := range f.Covers {
+		add("s.coverage @> $%d::jsonb", fmt.Sprintf(`[{"item":%q,"status":"covered"}]`, item))
 	}
 
 	// EXISTS subquery per multi-value facet — single index hit beats a join per
@@ -268,7 +378,14 @@ func buildScholarshipsWhere(f Filters) (string, []any) {
 		))
 	}
 	addExists("scholarship_education_levels", "education_levels", "education_level_id", f.EducationLevels)
-	addExists("scholarship_majors", "majors", "major_id", f.Majors)
+	// A scholarship open to all fields matches any field-of-study filter.
+	if len(f.Majors) > 0 {
+		args = append(args, f.Majors)
+		clauses = append(clauses, fmt.Sprintf(
+			"(s.open_to_all_fields OR EXISTS (SELECT 1 FROM scholarship_majors sl JOIN majors l ON l.id = sl.major_id WHERE sl.scholarship_id = s.id AND l.name = ANY($%d::text[])))",
+			len(args),
+		))
+	}
 	addExists("scholarship_demographics", "demographics", "demographic_id", f.Demographics)
 
 	if f.MinGpa != nil {
@@ -346,6 +463,15 @@ func (r *scholarshipRepository) Patch(ctx context.Context, id string, req *Updat
 	}
 	if req.DemographicIDs != nil {
 		collectMissing("demographics", *req.DemographicIDs, q.GetExistingDemographicIDs)
+	}
+	if req.HostUniversityIDs != nil {
+		collectMissing("universities", *req.HostUniversityIDs, q.GetExistingUniversityIDs)
+	}
+	if req.RelatedScholarshipIDs != nil {
+		collectMissing("scholarships", *req.RelatedScholarshipIDs, q.GetExistingScholarshipIDs)
+	}
+	if req.RelatedProgramIDs != nil {
+		collectMissing("programs", *req.RelatedProgramIDs, q.GetExistingProgramIDs)
 	}
 	if len(missing) > 0 {
 		return sqlc.Scholarship{}, &errs.InvalidReferencesError{References: missing}
@@ -460,6 +586,7 @@ func (r *scholarshipRepository) Patch(ctx context.Context, id string, req *Updat
 	if req.IsFeatured != nil {
 		addSet("is_featured", *req.IsFeatured)
 	}
+	addPagePatchSets(req, addSet)
 
 	sets = append(sets, "updated_at = now()")
 	args = append(args, id)
@@ -519,6 +646,27 @@ func (r *scholarshipRepository) Patch(ctx context.Context, id string, req *Updat
 			return sqlc.Scholarship{}, err
 		}
 	}
+	if req.HostUniversityIDs != nil {
+		if err = replaceLookup(*req.HostUniversityIDs, q.DeleteScholarshipHostUniversities, func(ctx context.Context, ids []string) error {
+			return q.InsertScholarshipHostUniversities(ctx, sqlc.InsertScholarshipHostUniversitiesParams{ScholarshipID: id, Column2: ids})
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
+	if req.RelatedScholarshipIDs != nil {
+		if err = replaceLookup(*req.RelatedScholarshipIDs, q.DeleteScholarshipRelatedScholarships, func(ctx context.Context, ids []string) error {
+			return q.InsertScholarshipRelatedScholarships(ctx, sqlc.InsertScholarshipRelatedScholarshipsParams{ScholarshipID: id, Column2: ids})
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
+	if req.RelatedProgramIDs != nil {
+		if err = replaceLookup(*req.RelatedProgramIDs, q.DeleteScholarshipRelatedPrograms, func(ctx context.Context, ids []string) error {
+			return q.InsertScholarshipRelatedPrograms(ctx, sqlc.InsertScholarshipRelatedProgramsParams{ScholarshipID: id, Column2: ids})
+		}); err != nil {
+			return sqlc.Scholarship{}, err
+		}
+	}
 
 	// Re-fetch the updated row (junction changes don't affect the row itself) so
 	// callers get the full, current record back.
@@ -544,6 +692,49 @@ func (r *scholarshipRepository) GetScholarshipMajors(ctx context.Context, schola
 
 func (r *scholarshipRepository) GetScholarshipDemographics(ctx context.Context, scholarshipID string) ([]sqlc.Demographic, error) {
 	return r.queries.GetScholarshipDemographics(ctx, scholarshipID)
+}
+
+func (r *scholarshipRepository) GetScholarshipHostUniversities(ctx context.Context, scholarshipID string) ([]sqlc.GetScholarshipHostUniversitiesRow, error) {
+	return r.queries.GetScholarshipHostUniversities(ctx, scholarshipID)
+}
+
+func (r *scholarshipRepository) GetScholarshipRelatedScholarships(ctx context.Context, scholarshipID string) ([]RelatedScholarshipResponse, error) {
+	rows, err := r.queries.GetScholarshipRelatedScholarships(ctx, scholarshipID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RelatedScholarshipResponse, len(rows))
+	for i, row := range rows {
+		out[i] = RelatedScholarshipResponse{
+			ID: row.ID, Title: row.Title, Slug: row.Slug, AwardAmount: row.AwardAmount,
+			Logo: row.Logo, ProviderName: row.ProviderName,
+			ApplicationDeadline: fromPgTimestamptz(row.ApplicationDeadline),
+		}
+	}
+	return out, nil
+}
+
+func (r *scholarshipRepository) GetSimilarScholarships(ctx context.Context, scholarshipID string, limit int32) ([]RelatedScholarshipResponse, error) {
+	rows, err := r.queries.GetSimilarScholarships(ctx, sqlc.GetSimilarScholarshipsParams{
+		ScholarshipID: scholarshipID,
+		ResultLimit:   limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RelatedScholarshipResponse, len(rows))
+	for i, row := range rows {
+		out[i] = RelatedScholarshipResponse{
+			ID: row.ID, Title: row.Title, Slug: row.Slug, AwardAmount: row.AwardAmount,
+			Logo: row.Logo, ProviderName: row.ProviderName,
+			ApplicationDeadline: fromPgTimestamptz(row.ApplicationDeadline),
+		}
+	}
+	return out, nil
+}
+
+func (r *scholarshipRepository) GetScholarshipRelatedPrograms(ctx context.Context, scholarshipID string) ([]sqlc.GetScholarshipRelatedProgramsRow, error) {
+	return r.queries.GetScholarshipRelatedPrograms(ctx, scholarshipID)
 }
 
 func (r *scholarshipRepository) GetEducationLevels(ctx context.Context) ([]sqlc.EducationLevel, error) {
@@ -588,6 +779,25 @@ func validateReferences(ctx context.Context, q *sqlc.Queries, ids lookupIDs) (ma
 	}
 	record("demographics", existing, ids.DemographicIDs)
 
+	if len(ids.HostUniversityIDs) > 0 {
+		if existing, err = q.GetExistingUniversityIDs(ctx, ids.HostUniversityIDs); err != nil {
+			return nil, err
+		}
+		record("universities", existing, ids.HostUniversityIDs)
+	}
+	if len(ids.RelatedScholarshipIDs) > 0 {
+		if existing, err = q.GetExistingScholarshipIDs(ctx, ids.RelatedScholarshipIDs); err != nil {
+			return nil, err
+		}
+		record("scholarships", existing, ids.RelatedScholarshipIDs)
+	}
+	if len(ids.RelatedProgramIDs) > 0 {
+		if existing, err = q.GetExistingProgramIDs(ctx, ids.RelatedProgramIDs); err != nil {
+			return nil, err
+		}
+		record("programs", existing, ids.RelatedProgramIDs)
+	}
+
 	return missing, nil
 }
 
@@ -603,4 +813,89 @@ func findMissing(existing, requested []string) []string {
 		}
 	}
 	return missing
+}
+
+// addPagePatchSets adds the SET clauses for the 2026-12-03 page fields.
+// Columns with a CHECK on their values get NULL for "", JSONB columns get
+// encoded lists, and text[] columns never get NULL.
+func addPagePatchSets(req *UpdateScholarshipRequest, addSet func(col string, val any)) {
+	setStr := func(col string, v *string) {
+		if v != nil {
+			addSet(col, *v)
+		}
+	}
+	setNullable := func(col string, v *string) {
+		if v != nil {
+			addSet(col, strOrNil(*v))
+		}
+	}
+	setList := func(col string, v *[]string) {
+		if v != nil {
+			addSet(col, nonNil(*v))
+		}
+	}
+
+	setStr("overview", req.Overview)
+	setStr("cover_image", req.CoverImage)
+	setStr("cover_image_alt", req.CoverImageAlt)
+	setStr("og_image", req.OgImage)
+	setList("host_countries", req.HostCountries)
+	setList("host_institutions", req.HostInstitutions)
+
+	setNullable("award_currency", req.AwardCurrency)
+	if req.AwardOriginalMin != nil {
+		addSet("award_original_min", nullableNumeric(*req.AwardOriginalMin))
+	}
+	if req.AwardOriginalMax != nil {
+		addSet("award_original_max", nullableNumeric(*req.AwardOriginalMax))
+	}
+	if req.AwardUsdConvertedOn != nil {
+		addSet("award_usd_converted_on", toPgDate(*req.AwardUsdConvertedOn))
+	}
+	setStr("duration", req.Duration)
+	if req.Coverage != nil {
+		addSet("coverage", marshalJSONList(*req.Coverage))
+	}
+	setNullable("funding_type", req.FundingType)
+
+	setNullable("nationality_scope", req.NationalityScope)
+	setList("nationality_countries", req.NationalityCountries)
+	if req.OpenToAllFields != nil {
+		addSet("open_to_all_fields", *req.OpenToAllFields)
+	}
+	setStr("academic_requirement", req.AcademicRequirement)
+	setStr("language_requirement", req.LanguageRequirement)
+	setStr("other_requirements", req.OtherRequirements)
+
+	setStr("deadline_type", req.DeadlineType)
+	setNullable("deadline_timezone", req.DeadlineTimezone)
+	setStr("deadline_note", req.DeadlineNote)
+	setNullable("application_status_override", req.ApplicationStatusOverride)
+	setStr("intake", req.Intake)
+	if req.CourseStartDate != nil {
+		addSet("course_start_date", *req.CourseStartDate)
+	}
+	setNullable("application_type", req.ApplicationType)
+	setList("how_to_apply_steps", req.HowToApplySteps)
+	setList("documents_required", req.DocumentsRequired)
+	if req.DocumentsVary != nil {
+		addSet("documents_vary", *req.DocumentsVary)
+	}
+	setStr("documents_note", req.DocumentsNote)
+	setList("things_to_know", req.ThingsToKnow)
+
+	setStr("official_info_url", req.OfficialInfoUrl)
+
+	if req.LastVerifiedOn != nil {
+		addSet("last_verified_on", toPgDate(*req.LastVerifiedOn))
+	}
+	if req.Sources != nil {
+		addSet("sources", marshalJSONList(*req.Sources))
+	}
+	if req.Faqs != nil {
+		addSet("faqs", marshalJSONList(*req.Faqs))
+	}
+	if req.RelatedGuides != nil {
+		addSet("related_guides", marshalJSONList(*req.RelatedGuides))
+	}
 }

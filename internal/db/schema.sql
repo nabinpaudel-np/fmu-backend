@@ -1445,6 +1445,51 @@ CREATE TABLE public.scholarships (
     published_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    overview text,
+    cover_image character varying(500),
+    cover_image_alt character varying(255),
+    og_image character varying(500),
+    host_countries text[] DEFAULT '{}'::text[] NOT NULL,
+    host_institutions text[] DEFAULT '{}'::text[] NOT NULL,
+    award_currency character(3),
+    award_original_min numeric(14,2),
+    award_original_max numeric(14,2),
+    award_usd_converted_on date,
+    duration character varying(255),
+    coverage jsonb DEFAULT '[]'::jsonb NOT NULL,
+    funding_type character varying(20),
+    nationality_scope character varying(10),
+    nationality_countries text[] DEFAULT '{}'::text[] NOT NULL,
+    open_to_all_fields boolean DEFAULT false NOT NULL,
+    academic_requirement text,
+    language_requirement text,
+    other_requirements text,
+    deadline_type character varying(20) DEFAULT 'fixed'::character varying NOT NULL,
+    deadline_timezone character varying(64),
+    deadline_note text,
+    application_status_override character varying(20),
+    intake character varying(255),
+    course_start_date timestamp with time zone,
+    application_type character varying(20),
+    how_to_apply_steps text[] DEFAULT '{}'::text[] NOT NULL,
+    documents_required text[] DEFAULT '{}'::text[] NOT NULL,
+    documents_vary boolean DEFAULT false NOT NULL,
+    documents_note text,
+    things_to_know text[] DEFAULT '{}'::text[] NOT NULL,
+    official_info_url character varying(500),
+    last_verified_on date,
+    sources jsonb DEFAULT '[]'::jsonb NOT NULL,
+    faqs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    related_guides jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT scholarships_application_status_override_check CHECK (((application_status_override IS NULL) OR ((application_status_override)::text = ANY ((ARRAY['open'::character varying, 'opens_soon'::character varying, 'closed'::character varying, 'not_announced'::character varying, 'varies'::character varying])::text[])))),
+    CONSTRAINT scholarships_application_type_check CHECK (((application_type IS NULL) OR ((application_type)::text = ANY ((ARRAY['automatic'::character varying, 'separate'::character varying, 'both'::character varying])::text[])))),
+    CONSTRAINT scholarships_coverage_is_array CHECK ((jsonb_typeof(coverage) = 'array'::text)),
+    CONSTRAINT scholarships_deadline_type_check CHECK (((deadline_type)::text = ANY ((ARRAY['fixed'::character varying, 'varies'::character varying, 'rolling'::character varying, 'not_announced'::character varying])::text[]))),
+    CONSTRAINT scholarships_faqs_is_array CHECK ((jsonb_typeof(faqs) = 'array'::text)),
+    CONSTRAINT scholarships_funding_type_check CHECK (((funding_type IS NULL) OR ((funding_type)::text = ANY ((ARRAY['full'::character varying, 'partial'::character varying, 'tuition_only'::character varying, 'stipend_only'::character varying])::text[])))),
+    CONSTRAINT scholarships_nationality_scope_check CHECK (((nationality_scope IS NULL) OR ((nationality_scope)::text = ANY ((ARRAY['all'::character varying, 'only'::character varying, 'except'::character varying])::text[])))),
+    CONSTRAINT scholarships_related_guides_is_array CHECK ((jsonb_typeof(related_guides) = 'array'::text)),
+    CONSTRAINT scholarships_sources_is_array CHECK ((jsonb_typeof(sources) = 'array'::text)),
     CONSTRAINT scholarships_status_check CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'archived'::character varying])::text[]))),
     CONSTRAINT scholarships_transcript_requirement_check CHECK (((transcript_requirement)::text = ANY ((ARRAY['none'::character varying, 'official'::character varying, 'unofficial'::character varying])::text[])))
 );
@@ -1719,3 +1764,136 @@ ALTER TABLE ONLY public.scholarship_favorites
 
 ALTER TABLE ONLY public.scholarship_favorites
     ADD CONSTRAINT scholarship_favorites_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+-- Scholarship page fields (20261203000001)
+
+--
+-- Name: scholarship_host_universities; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scholarship_host_universities (
+    scholarship_id uuid NOT NULL,
+    university_id uuid NOT NULL
+);
+
+
+--
+-- Name: scholarship_related_programs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scholarship_related_programs (
+    scholarship_id uuid NOT NULL,
+    program_id uuid NOT NULL
+);
+
+
+--
+-- Name: scholarship_related_scholarships; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scholarship_related_scholarships (
+    scholarship_id uuid NOT NULL,
+    related_scholarship_id uuid NOT NULL,
+    CONSTRAINT scholarship_related_not_self CHECK ((scholarship_id <> related_scholarship_id))
+);
+
+
+--
+-- Name: scholarship_host_universities scholarship_host_universities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_host_universities
+    ADD CONSTRAINT scholarship_host_universities_pkey PRIMARY KEY (scholarship_id, university_id);
+
+
+--
+-- Name: scholarship_related_programs scholarship_related_programs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_programs
+    ADD CONSTRAINT scholarship_related_programs_pkey PRIMARY KEY (scholarship_id, program_id);
+
+
+--
+-- Name: scholarship_related_scholarships scholarship_related_scholarships_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_scholarships
+    ADD CONSTRAINT scholarship_related_scholarships_pkey PRIMARY KEY (scholarship_id, related_scholarship_id);
+
+
+--
+-- Name: idx_scholarship_host_universities_university_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_scholarship_host_universities_university_id ON public.scholarship_host_universities USING btree (university_id);
+
+
+--
+-- Name: idx_scholarships_funding_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_scholarships_funding_type ON public.scholarships USING btree (funding_type);
+
+
+--
+-- Name: idx_scholarships_host_countries; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_scholarships_host_countries ON public.scholarships USING gin (host_countries);
+
+
+--
+-- Name: idx_scholarships_nationality_countries; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_scholarships_nationality_countries ON public.scholarships USING gin (nationality_countries);
+
+
+--
+-- Name: scholarship_host_universities scholarship_host_universities_scholarship_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_host_universities
+    ADD CONSTRAINT scholarship_host_universities_scholarship_id_fkey FOREIGN KEY (scholarship_id) REFERENCES public.scholarships(id) ON DELETE CASCADE;
+
+
+--
+-- Name: scholarship_host_universities scholarship_host_universities_university_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_host_universities
+    ADD CONSTRAINT scholarship_host_universities_university_id_fkey FOREIGN KEY (university_id) REFERENCES public.universities(id) ON DELETE CASCADE;
+
+
+--
+-- Name: scholarship_related_programs scholarship_related_programs_program_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_programs
+    ADD CONSTRAINT scholarship_related_programs_program_id_fkey FOREIGN KEY (program_id) REFERENCES public.programs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: scholarship_related_programs scholarship_related_programs_scholarship_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_programs
+    ADD CONSTRAINT scholarship_related_programs_scholarship_id_fkey FOREIGN KEY (scholarship_id) REFERENCES public.scholarships(id) ON DELETE CASCADE;
+
+
+--
+-- Name: scholarship_related_scholarships scholarship_related_scholarships_related_scholarship_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_scholarships
+    ADD CONSTRAINT scholarship_related_scholarships_related_scholarship_id_fkey FOREIGN KEY (related_scholarship_id) REFERENCES public.scholarships(id) ON DELETE CASCADE;
+
+
+--
+-- Name: scholarship_related_scholarships scholarship_related_scholarships_scholarship_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.scholarship_related_scholarships
+    ADD CONSTRAINT scholarship_related_scholarships_scholarship_id_fkey FOREIGN KEY (scholarship_id) REFERENCES public.scholarships(id) ON DELETE CASCADE;
+

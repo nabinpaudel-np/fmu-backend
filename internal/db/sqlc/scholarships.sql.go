@@ -22,15 +22,28 @@ INSERT INTO scholarships (
     provider_type, provider_name, contact_email, contact_phone, internal_notes,
     university_id, college_id,
     seo_title, seo_description,
-    is_popular, is_featured, status
+    is_popular, is_featured, status,
+    overview, cover_image, cover_image_alt, og_image, host_countries, host_institutions,
+    award_currency, award_original_min, award_original_max, award_usd_converted_on, duration,
+    coverage, funding_type,
+    nationality_scope, nationality_countries, open_to_all_fields,
+    academic_requirement, language_requirement, other_requirements,
+    deadline_type, deadline_timezone, deadline_note, application_status_override,
+    intake, course_start_date, application_type, how_to_apply_steps,
+    documents_required, documents_vary, documents_note, things_to_know,
+    official_info_url, last_verified_on, sources, faqs, related_guides
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
     $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
-    $31, $32, $33, $34, $35
+    $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
+    $41, $42, $43, $44, $45, $46, $47, $48, $49, $50,
+    $51, $52, $53, $54, $55, $56, $57, $58, $59, $60,
+    $61, $62, $63, $64, $65, $66, $67, $68, $69, $70,
+    $71
 )
-RETURNING id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at
+RETURNING id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at, overview, cover_image, cover_image_alt, og_image, host_countries, host_institutions, award_currency, award_original_min, award_original_max, award_usd_converted_on, duration, coverage, funding_type, nationality_scope, nationality_countries, open_to_all_fields, academic_requirement, language_requirement, other_requirements, deadline_type, deadline_timezone, deadline_note, application_status_override, intake, course_start_date, application_type, how_to_apply_steps, documents_required, documents_vary, documents_note, things_to_know, official_info_url, last_verified_on, sources, faqs, related_guides
 `
 
 type CreateScholarshipParams struct {
@@ -69,6 +82,42 @@ type CreateScholarshipParams struct {
 	IsPopular                     bool
 	IsFeatured                    bool
 	Status                        string
+	Overview                      *string
+	CoverImage                    *string
+	CoverImageAlt                 *string
+	OgImage                       *string
+	HostCountries                 []string
+	HostInstitutions              []string
+	AwardCurrency                 *string
+	AwardOriginalMin              pgtype.Numeric
+	AwardOriginalMax              pgtype.Numeric
+	AwardUsdConvertedOn           pgtype.Date
+	Duration                      *string
+	Coverage                      []byte
+	FundingType                   *string
+	NationalityScope              *string
+	NationalityCountries          []string
+	OpenToAllFields               bool
+	AcademicRequirement           *string
+	LanguageRequirement           *string
+	OtherRequirements             *string
+	DeadlineType                  string
+	DeadlineTimezone              *string
+	DeadlineNote                  *string
+	ApplicationStatusOverride     *string
+	Intake                        *string
+	CourseStartDate               pgtype.Timestamptz
+	ApplicationType               *string
+	HowToApplySteps               []string
+	DocumentsRequired             []string
+	DocumentsVary                 bool
+	DocumentsNote                 *string
+	ThingsToKnow                  []string
+	OfficialInfoUrl               *string
+	LastVerifiedOn                pgtype.Date
+	Sources                       []byte
+	Faqs                          []byte
+	RelatedGuides                 []byte
 }
 
 func (q *Queries) CreateScholarship(ctx context.Context, arg CreateScholarshipParams) (Scholarship, error) {
@@ -108,6 +157,42 @@ func (q *Queries) CreateScholarship(ctx context.Context, arg CreateScholarshipPa
 		arg.IsPopular,
 		arg.IsFeatured,
 		arg.Status,
+		arg.Overview,
+		arg.CoverImage,
+		arg.CoverImageAlt,
+		arg.OgImage,
+		arg.HostCountries,
+		arg.HostInstitutions,
+		arg.AwardCurrency,
+		arg.AwardOriginalMin,
+		arg.AwardOriginalMax,
+		arg.AwardUsdConvertedOn,
+		arg.Duration,
+		arg.Coverage,
+		arg.FundingType,
+		arg.NationalityScope,
+		arg.NationalityCountries,
+		arg.OpenToAllFields,
+		arg.AcademicRequirement,
+		arg.LanguageRequirement,
+		arg.OtherRequirements,
+		arg.DeadlineType,
+		arg.DeadlineTimezone,
+		arg.DeadlineNote,
+		arg.ApplicationStatusOverride,
+		arg.Intake,
+		arg.CourseStartDate,
+		arg.ApplicationType,
+		arg.HowToApplySteps,
+		arg.DocumentsRequired,
+		arg.DocumentsVary,
+		arg.DocumentsNote,
+		arg.ThingsToKnow,
+		arg.OfficialInfoUrl,
+		arg.LastVerifiedOn,
+		arg.Sources,
+		arg.Faqs,
+		arg.RelatedGuides,
 	)
 	var i Scholarship
 	err := row.Scan(
@@ -150,6 +235,42 @@ func (q *Queries) CreateScholarship(ctx context.Context, arg CreateScholarshipPa
 		&i.PublishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Overview,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.HostCountries,
+		&i.HostInstitutions,
+		&i.AwardCurrency,
+		&i.AwardOriginalMin,
+		&i.AwardOriginalMax,
+		&i.AwardUsdConvertedOn,
+		&i.Duration,
+		&i.Coverage,
+		&i.FundingType,
+		&i.NationalityScope,
+		&i.NationalityCountries,
+		&i.OpenToAllFields,
+		&i.AcademicRequirement,
+		&i.LanguageRequirement,
+		&i.OtherRequirements,
+		&i.DeadlineType,
+		&i.DeadlineTimezone,
+		&i.DeadlineNote,
+		&i.ApplicationStatusOverride,
+		&i.Intake,
+		&i.CourseStartDate,
+		&i.ApplicationType,
+		&i.HowToApplySteps,
+		&i.DocumentsRequired,
+		&i.DocumentsVary,
+		&i.DocumentsNote,
+		&i.ThingsToKnow,
+		&i.OfficialInfoUrl,
+		&i.LastVerifiedOn,
+		&i.Sources,
+		&i.Faqs,
+		&i.RelatedGuides,
 	)
 	return i, err
 }
@@ -184,12 +305,39 @@ func (q *Queries) DeleteScholarshipEducationLevels(ctx context.Context, scholars
 	return err
 }
 
+const deleteScholarshipHostUniversities = `-- name: DeleteScholarshipHostUniversities :exec
+DELETE FROM scholarship_host_universities WHERE scholarship_id = $1
+`
+
+func (q *Queries) DeleteScholarshipHostUniversities(ctx context.Context, scholarshipID string) error {
+	_, err := q.db.Exec(ctx, deleteScholarshipHostUniversities, scholarshipID)
+	return err
+}
+
 const deleteScholarshipMajors = `-- name: DeleteScholarshipMajors :exec
 DELETE FROM scholarship_majors WHERE scholarship_id = $1
 `
 
 func (q *Queries) DeleteScholarshipMajors(ctx context.Context, scholarshipID string) error {
 	_, err := q.db.Exec(ctx, deleteScholarshipMajors, scholarshipID)
+	return err
+}
+
+const deleteScholarshipRelatedPrograms = `-- name: DeleteScholarshipRelatedPrograms :exec
+DELETE FROM scholarship_related_programs WHERE scholarship_id = $1
+`
+
+func (q *Queries) DeleteScholarshipRelatedPrograms(ctx context.Context, scholarshipID string) error {
+	_, err := q.db.Exec(ctx, deleteScholarshipRelatedPrograms, scholarshipID)
+	return err
+}
+
+const deleteScholarshipRelatedScholarships = `-- name: DeleteScholarshipRelatedScholarships :exec
+DELETE FROM scholarship_related_scholarships WHERE scholarship_id = $1
+`
+
+func (q *Queries) DeleteScholarshipRelatedScholarships(ctx context.Context, scholarshipID string) error {
+	_, err := q.db.Exec(ctx, deleteScholarshipRelatedScholarships, scholarshipID)
 	return err
 }
 
@@ -289,8 +437,60 @@ func (q *Queries) GetExistingEducationLevelIDs(ctx context.Context, dollar_1 []s
 	return items, nil
 }
 
+const getExistingScholarshipIDs = `-- name: GetExistingScholarshipIDs :many
+SELECT id FROM scholarships WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) GetExistingScholarshipIDs(ctx context.Context, dollar_1 []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, getExistingScholarshipIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getExistingUniversityIDs = `-- name: GetExistingUniversityIDs :many
+
+SELECT id FROM universities WHERE id = ANY($1::uuid[])
+`
+
+// =====================================================
+// Host universities / related scholarships / related programs
+// =====================================================
+func (q *Queries) GetExistingUniversityIDs(ctx context.Context, dollar_1 []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, getExistingUniversityIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getScholarshipByID = `-- name: GetScholarshipByID :one
-SELECT id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at FROM scholarships WHERE id = $1
+SELECT id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at, overview, cover_image, cover_image_alt, og_image, host_countries, host_institutions, award_currency, award_original_min, award_original_max, award_usd_converted_on, duration, coverage, funding_type, nationality_scope, nationality_countries, open_to_all_fields, academic_requirement, language_requirement, other_requirements, deadline_type, deadline_timezone, deadline_note, application_status_override, intake, course_start_date, application_type, how_to_apply_steps, documents_required, documents_vary, documents_note, things_to_know, official_info_url, last_verified_on, sources, faqs, related_guides FROM scholarships WHERE id = $1
 `
 
 func (q *Queries) GetScholarshipByID(ctx context.Context, id string) (Scholarship, error) {
@@ -336,6 +536,129 @@ func (q *Queries) GetScholarshipByID(ctx context.Context, id string) (Scholarshi
 		&i.PublishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Overview,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.HostCountries,
+		&i.HostInstitutions,
+		&i.AwardCurrency,
+		&i.AwardOriginalMin,
+		&i.AwardOriginalMax,
+		&i.AwardUsdConvertedOn,
+		&i.Duration,
+		&i.Coverage,
+		&i.FundingType,
+		&i.NationalityScope,
+		&i.NationalityCountries,
+		&i.OpenToAllFields,
+		&i.AcademicRequirement,
+		&i.LanguageRequirement,
+		&i.OtherRequirements,
+		&i.DeadlineType,
+		&i.DeadlineTimezone,
+		&i.DeadlineNote,
+		&i.ApplicationStatusOverride,
+		&i.Intake,
+		&i.CourseStartDate,
+		&i.ApplicationType,
+		&i.HowToApplySteps,
+		&i.DocumentsRequired,
+		&i.DocumentsVary,
+		&i.DocumentsNote,
+		&i.ThingsToKnow,
+		&i.OfficialInfoUrl,
+		&i.LastVerifiedOn,
+		&i.Sources,
+		&i.Faqs,
+		&i.RelatedGuides,
+	)
+	return i, err
+}
+
+const getScholarshipBySlug = `-- name: GetScholarshipBySlug :one
+SELECT id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at, overview, cover_image, cover_image_alt, og_image, host_countries, host_institutions, award_currency, award_original_min, award_original_max, award_usd_converted_on, duration, coverage, funding_type, nationality_scope, nationality_countries, open_to_all_fields, academic_requirement, language_requirement, other_requirements, deadline_type, deadline_timezone, deadline_note, application_status_override, intake, course_start_date, application_type, how_to_apply_steps, documents_required, documents_vary, documents_note, things_to_know, official_info_url, last_verified_on, sources, faqs, related_guides FROM scholarships WHERE slug = $1
+`
+
+func (q *Queries) GetScholarshipBySlug(ctx context.Context, slug string) (Scholarship, error) {
+	row := q.db.QueryRow(ctx, getScholarshipBySlug, slug)
+	var i Scholarship
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Slug,
+		&i.Description,
+		&i.AwardAmount,
+		&i.AwardMin,
+		&i.AwardMax,
+		&i.Logo,
+		&i.NumberOfAwards,
+		&i.IsRenewable,
+		&i.MinGpa,
+		&i.RequiresFinancialNeed,
+		&i.Country,
+		&i.State,
+		&i.City,
+		&i.ApplicationOpenDate,
+		&i.ApplicationDeadline,
+		&i.AwardNotificationDate,
+		&i.EssayRequired,
+		&i.EssayPrompt,
+		&i.RecommendationLettersRequired,
+		&i.TranscriptRequirement,
+		&i.PortfolioRequired,
+		&i.ApplicationUrl,
+		&i.ProviderType,
+		&i.ProviderName,
+		&i.ContactEmail,
+		&i.ContactPhone,
+		&i.InternalNotes,
+		&i.UniversityID,
+		&i.CollegeID,
+		&i.SeoTitle,
+		&i.SeoDescription,
+		&i.IsPopular,
+		&i.IsFeatured,
+		&i.Status,
+		&i.PublishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Overview,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.HostCountries,
+		&i.HostInstitutions,
+		&i.AwardCurrency,
+		&i.AwardOriginalMin,
+		&i.AwardOriginalMax,
+		&i.AwardUsdConvertedOn,
+		&i.Duration,
+		&i.Coverage,
+		&i.FundingType,
+		&i.NationalityScope,
+		&i.NationalityCountries,
+		&i.OpenToAllFields,
+		&i.AcademicRequirement,
+		&i.LanguageRequirement,
+		&i.OtherRequirements,
+		&i.DeadlineType,
+		&i.DeadlineTimezone,
+		&i.DeadlineNote,
+		&i.ApplicationStatusOverride,
+		&i.Intake,
+		&i.CourseStartDate,
+		&i.ApplicationType,
+		&i.HowToApplySteps,
+		&i.DocumentsRequired,
+		&i.DocumentsVary,
+		&i.DocumentsNote,
+		&i.ThingsToKnow,
+		&i.OfficialInfoUrl,
+		&i.LastVerifiedOn,
+		&i.Sources,
+		&i.Faqs,
+		&i.RelatedGuides,
 	)
 	return i, err
 }
@@ -396,6 +719,50 @@ func (q *Queries) GetScholarshipEducationLevels(ctx context.Context, scholarship
 	return items, nil
 }
 
+const getScholarshipHostUniversities = `-- name: GetScholarshipHostUniversities :many
+SELECT u.id, u.name, u.slug, COALESCE(u.logo, '') AS logo, COALESCE(u.country, '') AS country
+FROM universities u
+JOIN scholarship_host_universities shu ON u.id = shu.university_id
+WHERE shu.scholarship_id = $1 AND u.status = 'published'
+ORDER BY u.name
+`
+
+type GetScholarshipHostUniversitiesRow struct {
+	ID      string
+	Name    string
+	Slug    string
+	Logo    string
+	Country string
+}
+
+// Only published universities are returned so the page never links to a
+// draft profile.
+func (q *Queries) GetScholarshipHostUniversities(ctx context.Context, scholarshipID string) ([]GetScholarshipHostUniversitiesRow, error) {
+	rows, err := q.db.Query(ctx, getScholarshipHostUniversities, scholarshipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetScholarshipHostUniversitiesRow{}
+	for rows.Next() {
+		var i GetScholarshipHostUniversitiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.Logo,
+			&i.Country,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getScholarshipMajors = `-- name: GetScholarshipMajors :many
 SELECT m.id, m.name
 FROM majors m
@@ -414,6 +781,162 @@ func (q *Queries) GetScholarshipMajors(ctx context.Context, scholarshipID string
 	for rows.Next() {
 		var i Major
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getScholarshipRelatedPrograms = `-- name: GetScholarshipRelatedPrograms :many
+SELECT p.id, p.title
+FROM programs p
+JOIN scholarship_related_programs srp ON p.id = srp.program_id
+WHERE srp.scholarship_id = $1
+ORDER BY p.title
+`
+
+type GetScholarshipRelatedProgramsRow struct {
+	ID    string
+	Title string
+}
+
+func (q *Queries) GetScholarshipRelatedPrograms(ctx context.Context, scholarshipID string) ([]GetScholarshipRelatedProgramsRow, error) {
+	rows, err := q.db.Query(ctx, getScholarshipRelatedPrograms, scholarshipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetScholarshipRelatedProgramsRow{}
+	for rows.Next() {
+		var i GetScholarshipRelatedProgramsRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getScholarshipRelatedScholarships = `-- name: GetScholarshipRelatedScholarships :many
+SELECT s.id, s.title, s.slug, s.award_amount,
+       COALESCE(s.logo, '') AS logo,
+       COALESCE(s.provider_name, '') AS provider_name,
+       s.application_deadline
+FROM scholarships s
+JOIN scholarship_related_scholarships srs ON s.id = srs.related_scholarship_id
+WHERE srs.scholarship_id = $1 AND s.status = 'published'
+ORDER BY s.title
+`
+
+type GetScholarshipRelatedScholarshipsRow struct {
+	ID                  string
+	Title               string
+	Slug                string
+	AwardAmount         string
+	Logo                string
+	ProviderName        string
+	ApplicationDeadline pgtype.Timestamptz
+}
+
+func (q *Queries) GetScholarshipRelatedScholarships(ctx context.Context, scholarshipID string) ([]GetScholarshipRelatedScholarshipsRow, error) {
+	rows, err := q.db.Query(ctx, getScholarshipRelatedScholarships, scholarshipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetScholarshipRelatedScholarshipsRow{}
+	for rows.Next() {
+		var i GetScholarshipRelatedScholarshipsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Slug,
+			&i.AwardAmount,
+			&i.Logo,
+			&i.ProviderName,
+			&i.ApplicationDeadline,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getSimilarScholarships = `-- name: GetSimilarScholarships :many
+SELECT s.id, s.title, s.slug, s.award_amount,
+       COALESCE(s.logo, '') AS logo,
+       COALESCE(s.provider_name, '') AS provider_name,
+       s.application_deadline
+FROM scholarships s
+CROSS JOIN (SELECT src_s.host_countries FROM scholarships src_s WHERE src_s.id = $1) src
+WHERE s.status = 'published'
+  AND s.id <> $1
+  AND (
+      s.host_countries && src.host_countries
+      OR EXISTS (
+          SELECT 1 FROM scholarship_education_levels a
+          JOIN scholarship_education_levels b ON a.education_level_id = b.education_level_id
+          WHERE a.scholarship_id = s.id AND b.scholarship_id = $1
+      )
+  )
+ORDER BY
+    (CASE WHEN s.host_countries && src.host_countries THEN 1 ELSE 0 END) +
+    (SELECT COUNT(*) FROM scholarship_education_levels a
+       JOIN scholarship_education_levels b ON a.education_level_id = b.education_level_id
+      WHERE a.scholarship_id = s.id AND b.scholarship_id = $1) DESC,
+    (s.application_deadline IS NOT NULL AND s.application_deadline >= NOW()) DESC,
+    s.is_featured DESC,
+    s.title ASC
+LIMIT $2
+`
+
+type GetSimilarScholarshipsParams struct {
+	ScholarshipID string
+	ResultLimit   int32
+}
+
+type GetSimilarScholarshipsRow struct {
+	ID                  string
+	Title               string
+	Slug                string
+	AwardAmount         string
+	Logo                string
+	ProviderName        string
+	ApplicationDeadline pgtype.Timestamptz
+}
+
+// Auto-match for the "Related" block when no scholarships were hand-picked:
+// published scholarships that share a study level or a destination country,
+// ranked by how much they share, open ones first.
+func (q *Queries) GetSimilarScholarships(ctx context.Context, arg GetSimilarScholarshipsParams) ([]GetSimilarScholarshipsRow, error) {
+	rows, err := q.db.Query(ctx, getSimilarScholarships, arg.ScholarshipID, arg.ResultLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetSimilarScholarshipsRow{}
+	for rows.Next() {
+		var i GetSimilarScholarshipsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Slug,
+			&i.AwardAmount,
+			&i.Logo,
+			&i.ProviderName,
+			&i.ApplicationDeadline,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -456,6 +979,22 @@ func (q *Queries) InsertScholarshipEducationLevels(ctx context.Context, arg Inse
 	return err
 }
 
+const insertScholarshipHostUniversities = `-- name: InsertScholarshipHostUniversities :exec
+INSERT INTO scholarship_host_universities (scholarship_id, university_id)
+SELECT $1, unnest($2::uuid[])
+ON CONFLICT (scholarship_id, university_id) DO NOTHING
+`
+
+type InsertScholarshipHostUniversitiesParams struct {
+	ScholarshipID string
+	Column2       []string
+}
+
+func (q *Queries) InsertScholarshipHostUniversities(ctx context.Context, arg InsertScholarshipHostUniversitiesParams) error {
+	_, err := q.db.Exec(ctx, insertScholarshipHostUniversities, arg.ScholarshipID, arg.Column2)
+	return err
+}
+
 const insertScholarshipMajors = `-- name: InsertScholarshipMajors :exec
 INSERT INTO scholarship_majors (scholarship_id, major_id)
 SELECT $1, unnest($2::uuid[])
@@ -472,13 +1011,46 @@ func (q *Queries) InsertScholarshipMajors(ctx context.Context, arg InsertScholar
 	return err
 }
 
+const insertScholarshipRelatedPrograms = `-- name: InsertScholarshipRelatedPrograms :exec
+INSERT INTO scholarship_related_programs (scholarship_id, program_id)
+SELECT $1, unnest($2::uuid[])
+ON CONFLICT (scholarship_id, program_id) DO NOTHING
+`
+
+type InsertScholarshipRelatedProgramsParams struct {
+	ScholarshipID string
+	Column2       []string
+}
+
+func (q *Queries) InsertScholarshipRelatedPrograms(ctx context.Context, arg InsertScholarshipRelatedProgramsParams) error {
+	_, err := q.db.Exec(ctx, insertScholarshipRelatedPrograms, arg.ScholarshipID, arg.Column2)
+	return err
+}
+
+const insertScholarshipRelatedScholarships = `-- name: InsertScholarshipRelatedScholarships :exec
+INSERT INTO scholarship_related_scholarships (scholarship_id, related_scholarship_id)
+SELECT $1, r FROM unnest($2::uuid[]) AS r
+WHERE r <> $1
+ON CONFLICT (scholarship_id, related_scholarship_id) DO NOTHING
+`
+
+type InsertScholarshipRelatedScholarshipsParams struct {
+	ScholarshipID string
+	Column2       []string
+}
+
+func (q *Queries) InsertScholarshipRelatedScholarships(ctx context.Context, arg InsertScholarshipRelatedScholarshipsParams) error {
+	_, err := q.db.Exec(ctx, insertScholarshipRelatedScholarships, arg.ScholarshipID, arg.Column2)
+	return err
+}
+
 const publishScholarship = `-- name: PublishScholarship :one
 UPDATE scholarships
 SET status = 'published',
     published_at = NOW(),
     updated_at = NOW()
 WHERE id = $1
-RETURNING id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at
+RETURNING id, title, slug, description, award_amount, award_min, award_max, logo, number_of_awards, is_renewable, min_gpa, requires_financial_need, country, state, city, application_open_date, application_deadline, award_notification_date, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, application_url, provider_type, provider_name, contact_email, contact_phone, internal_notes, university_id, college_id, seo_title, seo_description, is_popular, is_featured, status, published_at, created_at, updated_at, overview, cover_image, cover_image_alt, og_image, host_countries, host_institutions, award_currency, award_original_min, award_original_max, award_usd_converted_on, duration, coverage, funding_type, nationality_scope, nationality_countries, open_to_all_fields, academic_requirement, language_requirement, other_requirements, deadline_type, deadline_timezone, deadline_note, application_status_override, intake, course_start_date, application_type, how_to_apply_steps, documents_required, documents_vary, documents_note, things_to_know, official_info_url, last_verified_on, sources, faqs, related_guides
 `
 
 func (q *Queries) PublishScholarship(ctx context.Context, id string) (Scholarship, error) {
@@ -524,6 +1096,42 @@ func (q *Queries) PublishScholarship(ctx context.Context, id string) (Scholarshi
 		&i.PublishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Overview,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.HostCountries,
+		&i.HostInstitutions,
+		&i.AwardCurrency,
+		&i.AwardOriginalMin,
+		&i.AwardOriginalMax,
+		&i.AwardUsdConvertedOn,
+		&i.Duration,
+		&i.Coverage,
+		&i.FundingType,
+		&i.NationalityScope,
+		&i.NationalityCountries,
+		&i.OpenToAllFields,
+		&i.AcademicRequirement,
+		&i.LanguageRequirement,
+		&i.OtherRequirements,
+		&i.DeadlineType,
+		&i.DeadlineTimezone,
+		&i.DeadlineNote,
+		&i.ApplicationStatusOverride,
+		&i.Intake,
+		&i.CourseStartDate,
+		&i.ApplicationType,
+		&i.HowToApplySteps,
+		&i.DocumentsRequired,
+		&i.DocumentsVary,
+		&i.DocumentsNote,
+		&i.ThingsToKnow,
+		&i.OfficialInfoUrl,
+		&i.LastVerifiedOn,
+		&i.Sources,
+		&i.Faqs,
+		&i.RelatedGuides,
 	)
 	return i, err
 }
