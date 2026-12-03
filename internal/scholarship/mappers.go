@@ -2,6 +2,7 @@ package scholarship
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -46,7 +47,59 @@ func toCreateScholarshipParams(req *CreateScholarshipRequest) sqlc.CreateScholar
 		IsPopular:                     req.IsPopular,
 		IsFeatured:                    req.IsFeatured,
 		Status:                        statusOrDefault(req.Status),
+
+		Overview:                  &req.Overview,
+		CoverImage:                &req.CoverImage,
+		CoverImageAlt:             &req.CoverImageAlt,
+		OgImage:                   &req.OgImage,
+		HostCountries:             nonNil(req.HostCountries),
+		HostInstitutions:          nonNil(req.HostInstitutions),
+		AwardCurrency:             strOrNil(req.AwardCurrency),
+		AwardOriginalMin:          toPgNumeric(req.AwardOriginalMin),
+		AwardOriginalMax:          toPgNumeric(req.AwardOriginalMax),
+		AwardUsdConvertedOn:       toPgDate(req.AwardUsdConvertedOn),
+		Duration:                  &req.Duration,
+		Coverage:                  marshalJSONList(req.Coverage),
+		FundingType:               strOrNil(req.FundingType),
+		NationalityScope:          strOrNil(req.NationalityScope),
+		NationalityCountries:      nonNil(req.NationalityCountries),
+		OpenToAllFields:           req.OpenToAllFields,
+		AcademicRequirement:       &req.AcademicRequirement,
+		LanguageRequirement:       &req.LanguageRequirement,
+		OtherRequirements:         &req.OtherRequirements,
+		DeadlineType:              deadlineTypeOrDefault(req.DeadlineType),
+		DeadlineTimezone:          strOrNil(req.DeadlineTimezone),
+		DeadlineNote:              &req.DeadlineNote,
+		ApplicationStatusOverride: strOrNil(req.ApplicationStatusOverride),
+		Intake:                    &req.Intake,
+		CourseStartDate:           toPgTimestamptz(req.CourseStartDate),
+		ApplicationType:           strOrNil(req.ApplicationType),
+		HowToApplySteps:           nonNil(req.HowToApplySteps),
+		DocumentsRequired:         nonNil(req.DocumentsRequired),
+		DocumentsVary:             req.DocumentsVary,
+		DocumentsNote:             &req.DocumentsNote,
+		ThingsToKnow:              nonNil(req.ThingsToKnow),
+		OfficialInfoUrl:           &req.OfficialInfoUrl,
+		LastVerifiedOn:            toPgDate(req.LastVerifiedOn),
+		Sources:                   marshalJSONList(req.Sources),
+		Faqs:                      marshalJSONList(req.Faqs),
+		RelatedGuides:             marshalJSONList(req.RelatedGuides),
 	}
+}
+
+func deadlineTypeOrDefault(s string) string {
+	if s == "" {
+		return DeadlineFixed
+	}
+	return s
+}
+
+// strOrNil maps "" to NULL — needed for columns with a CHECK on their values.
+func strOrNil(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func statusOrDefault(s string) string {
@@ -64,7 +117,7 @@ func transcriptOrDefault(s string) string {
 }
 
 func toScholarshipResponse(s sqlc.Scholarship) *ScholarshipResponse {
-	return &ScholarshipResponse{
+	r := &ScholarshipResponse{
 		ID:                            s.ID,
 		Title:                         s.Title,
 		Slug:                          s.Slug,
@@ -105,6 +158,59 @@ func toScholarshipResponse(s sqlc.Scholarship) *ScholarshipResponse {
 		CreatedAt:                     s.CreatedAt,
 		UpdatedAt:                     s.UpdatedAt,
 	}
+	applyPageFields(r, s, time.Now())
+	return r
+}
+
+// applyPageFields fills the 2026-12-03 page fields, including the computed
+// application_status and the derived funding_type.
+func applyPageFields(r *ScholarshipResponse, s sqlc.Scholarship, now time.Time) {
+	coverage := unmarshalJSONList[CoverageItem](s.Coverage)
+	fundingType := derefString(s.FundingType)
+	if fundingType == "" {
+		fundingType = deriveFundingType(coverage)
+	}
+
+	r.Overview = derefString(s.Overview)
+	r.CoverImage = derefString(s.CoverImage)
+	r.CoverImageAlt = derefString(s.CoverImageAlt)
+	r.OgImage = derefString(s.OgImage)
+	r.HostCountries = nonNil(s.HostCountries)
+	r.HostInstitutions = nonNil(s.HostInstitutions)
+	r.AwardCurrency = strings.TrimSpace(derefString(s.AwardCurrency))
+	r.AwardOriginalMin = fromPgNumeric(s.AwardOriginalMin)
+	r.AwardOriginalMax = fromPgNumeric(s.AwardOriginalMax)
+	r.AwardUsdConvertedOn = fromPgDate(s.AwardUsdConvertedOn)
+	r.Duration = derefString(s.Duration)
+	r.Coverage = coverage
+	r.FundingType = fundingType
+	r.NationalityScope = derefString(s.NationalityScope)
+	r.NationalityCountries = nonNil(s.NationalityCountries)
+	r.OpenToAllFields = s.OpenToAllFields
+	r.AcademicRequirement = derefString(s.AcademicRequirement)
+	r.LanguageRequirement = derefString(s.LanguageRequirement)
+	r.OtherRequirements = derefString(s.OtherRequirements)
+	r.DeadlineType = s.DeadlineType
+	r.DeadlineTimezone = derefString(s.DeadlineTimezone)
+	r.DeadlineNote = derefString(s.DeadlineNote)
+	r.ApplicationStatusOverride = derefString(s.ApplicationStatusOverride)
+	r.ApplicationStatus = computeApplicationStatus(
+		r.ApplicationStatusOverride, s.DeadlineType,
+		fromPgTimestamptz(s.ApplicationOpenDate), fromPgTimestamptz(s.ApplicationDeadline), now,
+	)
+	r.Intake = derefString(s.Intake)
+	r.CourseStartDate = fromPgTimestamptz(s.CourseStartDate)
+	r.ApplicationType = derefString(s.ApplicationType)
+	r.HowToApplySteps = nonNil(s.HowToApplySteps)
+	r.DocumentsRequired = nonNil(s.DocumentsRequired)
+	r.DocumentsVary = s.DocumentsVary
+	r.DocumentsNote = derefString(s.DocumentsNote)
+	r.ThingsToKnow = nonNil(s.ThingsToKnow)
+	r.OfficialInfoUrl = derefString(s.OfficialInfoUrl)
+	r.LastVerifiedOn = fromPgDate(s.LastVerifiedOn)
+	r.Sources = unmarshalJSONList[SourceLink](s.Sources)
+	r.Faqs = unmarshalJSONList[FAQ](s.Faqs)
+	r.RelatedGuides = unmarshalJSONList[GuideLink](s.RelatedGuides)
 }
 
 func toScholarshipDetailResponse(
@@ -203,6 +309,27 @@ func fromPgTimestamptz(t pgtype.Timestamptz) *time.Time {
 		return nil
 	}
 	return &t.Time
+}
+
+// toPgDate parses a YYYY-MM-DD string; "" (or a bad value, which validation
+// already rejected) maps to NULL.
+func toPgDate(s string) pgtype.Date {
+	if s == "" {
+		return pgtype.Date{}
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return pgtype.Date{}
+	}
+	return pgtype.Date{Time: t, Valid: true}
+}
+
+func fromPgDate(d pgtype.Date) *string {
+	if !d.Valid {
+		return nil
+	}
+	s := d.Time.Format("2006-01-02")
+	return &s
 }
 
 func uuidFromString(s string) pgtype.UUID {

@@ -16,6 +16,7 @@ type ScholarshipService interface {
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, q pagination.Query, f Filters) ([]ScholarshipListItem, int64, error)
 	GetByID(ctx context.Context, id string) (*ScholarshipDetailResponse, error)
+	GetBySlug(ctx context.Context, slug string) (*ScholarshipDetailResponse, error)
 	Search(ctx context.Context, q string) ([]ScholarshipSearchResult, error)
 	Publish(ctx context.Context, id string) (*ScholarshipResponse, error)
 	GetAllLookups(ctx context.Context) (*AllScholarshipLookupsResponse, error)
@@ -41,10 +42,29 @@ func (s *scholarshipService) Create(ctx context.Context, req *CreateScholarshipR
 		}
 	}
 
+	// Store the derived funding type when the admin doesn't pick one, so the
+	// list filter (which reads the column) sees the same value as the page.
+	if req.FundingType == "" {
+		req.FundingType = deriveFundingType(req.Coverage)
+	}
+
+	if fe := validatePageState(pageState{
+		Coverage:             req.Coverage,
+		FundingType:          req.FundingType,
+		NationalityScope:     req.NationalityScope,
+		NationalityCountries: req.NationalityCountries,
+		DeadlineTimezone:     req.DeadlineTimezone,
+	}); len(fe) > 0 {
+		return nil, fe
+	}
+
 	row, err := s.repo.Create(ctx, toCreateScholarshipParams(req), lookupIDs{
-		EducationLevelIDs: req.EducationLevelIDs,
-		MajorIDs:          req.MajorIDs,
-		DemographicIDs:    req.DemographicIDs,
+		EducationLevelIDs:     req.EducationLevelIDs,
+		MajorIDs:              req.MajorIDs,
+		DemographicIDs:        req.DemographicIDs,
+		HostUniversityIDs:     req.HostUniversityIDs,
+		RelatedScholarshipIDs: req.RelatedScholarshipIDs,
+		RelatedProgramIDs:     req.RelatedProgramIDs,
 	})
 	if err != nil {
 		log.Default().Printf("failed to create scholarship: %v", err)
@@ -68,6 +88,17 @@ func validateDraftScholarship(req *CreateScholarshipRequest) error {
 }
 
 func (s *scholarshipService) Update(ctx context.Context, id string, req *UpdateScholarshipRequest) (*ScholarshipResponse, error) {
+	if req.touchesPageState() {
+		current, err := s.repo.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		syncDerivedFundingType(current, req)
+		if fe := validatePageState(mergePageState(current, req)); len(fe) > 0 {
+			return nil, fe
+		}
+	}
+
 	row, err := s.repo.Patch(ctx, id, req)
 	if err != nil {
 		log.Default().Printf("failed to update scholarship %s: %v", id, err)
@@ -101,6 +132,25 @@ func (s *scholarshipService) GetByID(ctx context.Context, id string) (*Scholarsh
 		}
 		return nil, err
 	}
+	return s.buildDetail(ctx, row)
+}
+
+func (s *scholarshipService) GetBySlug(ctx context.Context, slug string) (*ScholarshipDetailResponse, error) {
+	row, err := s.repo.GetBySlug(ctx, slug)
+	if err != nil {
+		if !errors.Is(err, errs.ErrNotFound) {
+			log.Default().Printf("failed to get scholarship by slug %s: %v", slug, err)
+		}
+		return nil, err
+	}
+	return s.buildDetail(ctx, row)
+}
+
+// relatedLimit caps the auto-matched "Related" block.
+const relatedLimit = 4
+
+func (s *scholarshipService) buildDetail(ctx context.Context, row sqlc.Scholarship) (*ScholarshipDetailResponse, error) {
+	id := row.ID
 
 	educationLevels, err := s.repo.GetScholarshipEducationLevels(ctx, id)
 	if err != nil {
@@ -118,7 +168,102 @@ func (s *scholarshipService) GetByID(ctx context.Context, id string) (*Scholarsh
 		return nil, err
 	}
 
-	return toScholarshipDetailResponse(row, educationLevels, majors, demographics), nil
+	detail := toScholarshipDetailResponse(row, educationLevels, majors, demographics)
+
+	hosts, err := s.repo.GetScholarshipHostUniversities(ctx, id)
+	if err != nil {
+		log.Default().Printf("failed to load scholarship host universities %s: %v", id, err)
+		return nil, err
+	}
+	detail.HostUniversities = toLookupItems(hosts, func(h sqlc.GetScholarshipHostUniversitiesRow) HostUniversityResponse {
+		return HostUniversityResponse{ID: h.ID, Name: h.Name, Slug: h.Slug, Logo: h.Logo, Country: h.Country}
+	})
+
+	related, err := s.repo.GetScholarshipRelatedScholarships(ctx, id)
+	if err != nil {
+		log.Default().Printf("failed to load related scholarships %s: %v", id, err)
+		return nil, err
+	}
+	if len(related) == 0 {
+		// Related items are a nice-to-have: a failed auto-match shouldn't
+		// fail the whole page.
+		if similar, serr := s.repo.GetSimilarScholarships(ctx, id, relatedLimit); serr == nil {
+			related = similar
+			detail.RelatedScholarshipsAuto = len(similar) > 0
+		} else {
+			log.Default().Printf("failed to auto-match related scholarships %s: %v", id, serr)
+		}
+	}
+	if related == nil {
+		related = []RelatedScholarshipResponse{}
+	}
+	detail.RelatedScholarships = related
+
+	programs, err := s.repo.GetScholarshipRelatedPrograms(ctx, id)
+	if err != nil {
+		log.Default().Printf("failed to load related programs %s: %v", id, err)
+		return nil, err
+	}
+	detail.RelatedPrograms = toLookupItems(programs, func(p sqlc.GetScholarshipRelatedProgramsRow) RelatedProgramResponse {
+		return RelatedProgramResponse{ID: p.ID, Title: p.Title}
+	})
+
+	return detail, nil
+}
+
+// touchesPageState reports whether a PATCH changes any cross-validated field.
+func (req *UpdateScholarshipRequest) touchesPageState() bool {
+	return req.Coverage != nil || req.FundingType != nil || req.NationalityScope != nil ||
+		req.NationalityCountries != nil || req.DeadlineTimezone != nil
+}
+
+// syncDerivedFundingType keeps an auto-derived funding type in step with the
+// coverage rows. It re-derives when the PATCH clears funding_type, or changes
+// coverage while the stored value was itself derived (or empty). A funding
+// type the admin picked by hand is left alone (and still validated).
+func syncDerivedFundingType(current sqlc.Scholarship, req *UpdateScholarshipRequest) {
+	oldCoverage := unmarshalJSONList[CoverageItem](current.Coverage)
+	newCoverage := oldCoverage
+	if req.Coverage != nil {
+		newCoverage = *req.Coverage
+	}
+	stored := derefString(current.FundingType)
+
+	switch {
+	case req.FundingType != nil && *req.FundingType == "":
+	case req.FundingType == nil && req.Coverage != nil && (stored == "" || stored == deriveFundingType(oldCoverage)):
+	default:
+		return
+	}
+	derived := deriveFundingType(newCoverage)
+	req.FundingType = &derived
+}
+
+// mergePageState overlays a PATCH on the stored row.
+func mergePageState(current sqlc.Scholarship, req *UpdateScholarshipRequest) pageState {
+	st := pageState{
+		Coverage:             unmarshalJSONList[CoverageItem](current.Coverage),
+		FundingType:          derefString(current.FundingType),
+		NationalityScope:     derefString(current.NationalityScope),
+		NationalityCountries: current.NationalityCountries,
+		DeadlineTimezone:     derefString(current.DeadlineTimezone),
+	}
+	if req.Coverage != nil {
+		st.Coverage = *req.Coverage
+	}
+	if req.FundingType != nil {
+		st.FundingType = *req.FundingType
+	}
+	if req.NationalityScope != nil {
+		st.NationalityScope = *req.NationalityScope
+	}
+	if req.NationalityCountries != nil {
+		st.NationalityCountries = *req.NationalityCountries
+	}
+	if req.DeadlineTimezone != nil {
+		st.DeadlineTimezone = *req.DeadlineTimezone
+	}
+	return st
 }
 
 func (s *scholarshipService) Search(ctx context.Context, q string) ([]ScholarshipSearchResult, error) {
@@ -197,7 +342,15 @@ func (s *scholarshipService) GetAllLookups(ctx context.Context) (*AllScholarship
 		Majors: toLookupItems(majors, func(m sqlc.Major) MajorResponse {
 			return MajorResponse{ID: m.ID, Name: m.Name}
 		}),
-		ProviderTypes: providerTypes,
+		ProviderTypes:       providerTypes,
+		CoverageItems:       coverageItemOptions,
+		CoverageStatuses:    coverageStatusOptions,
+		FundingTypes:        fundingTypeOptions,
+		NationalityScopes:   nationalityScopeOptions,
+		DeadlineTypes:       deadlineTypeOptions,
+		ApplicationStatuses: applicationStatusOptions,
+		ApplicationTypes:    applicationTypeOptions,
+		DocumentTypes:       documentTypeOptions,
 	}, nil
 }
 

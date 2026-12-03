@@ -205,6 +205,42 @@ type Scholarship struct {
 	PublishedAt                   pgtype.Timestamptz
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
+	Overview                      *string
+	CoverImage                    *string
+	CoverImageAlt                 *string
+	OgImage                       *string
+	HostCountries                 []string
+	HostInstitutions              []string
+	AwardCurrency                 *string
+	AwardOriginalMin              pgtype.Numeric
+	AwardOriginalMax              pgtype.Numeric
+	AwardUsdConvertedOn           pgtype.Date
+	Duration                      *string
+	Coverage                      []byte
+	FundingType                   *string
+	NationalityScope              *string
+	NationalityCountries          []string
+	OpenToAllFields               bool
+	AcademicRequirement           *string
+	LanguageRequirement           *string
+	OtherRequirements             *string
+	DeadlineType                  string
+	DeadlineTimezone              *string
+	DeadlineNote                  *string
+	ApplicationStatusOverride     *string
+	Intake                        *string
+	CourseStartDate               pgtype.Timestamptz
+	ApplicationType               *string
+	HowToApplySteps               []string
+	DocumentsRequired             []string
+	DocumentsVary                 bool
+	DocumentsNote                 *string
+	ThingsToKnow                  []string
+	OfficialInfoUrl               *string
+	LastVerifiedOn                pgtype.Date
+	Sources                       []byte
+	Faqs                          []byte
+	RelatedGuides                 []byte
 }
 
 type ScholarshipDemographic struct {
@@ -223,9 +259,24 @@ type ScholarshipFavorite struct {
 	CreatedAt     time.Time
 }
 
+type ScholarshipHostUniversity struct {
+	ScholarshipID string
+	UniversityID  string
+}
+
 type ScholarshipMajor struct {
 	ScholarshipID string
 	MajorID       string
+}
+
+type ScholarshipRelatedProgram struct {
+	ScholarshipID string
+	ProgramID     string
+}
+
+type ScholarshipRelatedScholarship struct {
+	ScholarshipID        string
+	RelatedScholarshipID string
 }
 
 type SpecialAffiliation struct {

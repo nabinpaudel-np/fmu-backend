@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"fmu-backend/internal/auth"
 	"fmu-backend/internal/errs"
@@ -39,6 +40,9 @@ var resourceField = map[string]string{
 	"education_levels": "education_level_ids",
 	"majors":           "major_ids",
 	"demographics":     "demographic_ids",
+	"universities":     "host_university_ids",
+	"scholarships":     "related_scholarship_ids",
+	"programs":         "related_program_ids",
 }
 
 // formatMissingIDs caps the list at 10 IDs so a payload with hundreds of bad
@@ -82,6 +86,15 @@ func writeMutationError(w http.ResponseWriter, err error) {
 		response.ValidationError(w, http.StatusBadRequest, details)
 		return
 	}
+	var fieldErrs FieldErrors
+	if errors.As(err, &fieldErrs) {
+		details := make([]response.ErrorDetail, 0, len(fieldErrs))
+		for _, fe := range fieldErrs {
+			details = append(details, response.ErrorDetail{Field: fe.Field, Message: fe.Message})
+		}
+		response.ValidationError(w, http.StatusBadRequest, details)
+		return
+	}
 	if errors.Is(err, errs.ErrScholarshipSlugTaken) {
 		response.Error(w, http.StatusConflict, err.Error())
 		return
@@ -97,12 +110,17 @@ func writeMutationError(w http.ResponseWriter, err error) {
 	response.Error(w, http.StatusInternalServerError, "something went wrong")
 }
 
+// draftOptionalFields are the `required` create fields a draft may omit (Go
+// field names, which is what StructExcept matches on).
+var draftOptionalFields = []string{"Title", "Slug", "Description", "AwardAmount"}
+
 func (h *ScholarshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req CreateScholarshipRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	req.normalize()
 
 	// Drafts skip the full required-field validation — only title + slug are
 	// required (enforced in the service). Publish re-validates before going live.
@@ -111,6 +129,11 @@ func (h *ScholarshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 			response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
 			return
 		}
+	} else if err := validator.Validate.StructExcept(&req, draftOptionalFields...); err != nil {
+		// Drafts may leave required fields blank, but anything they do send
+		// still has to be valid (bad enum values would otherwise hit a DB CHECK).
+		response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
+		return
 	}
 
 	res, err := h.svc.Create(r.Context(), &req)
@@ -129,6 +152,7 @@ func (h *ScholarshipHandler) Update(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	req.normalize()
 	if err := validator.Validate.Struct(&req); err != nil {
 		response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
 		return
@@ -182,7 +206,14 @@ func (h *ScholarshipHandler) Delete(w http.ResponseWriter, r *http.Request) {
 func (h *ScholarshipHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	detail, err := h.svc.GetByID(r.Context(), id)
+	// The detail page is /scholarships/[slug], so {id} also accepts a slug.
+	var detail *ScholarshipDetailResponse
+	var err error
+	if _, perr := uuid.Parse(id); perr == nil {
+		detail, err = h.svc.GetByID(r.Context(), id)
+	} else {
+		detail, err = h.svc.GetBySlug(r.Context(), id)
+	}
 	if err != nil {
 		if errors.Is(err, errs.ErrNotFound) {
 			response.Error(w, http.StatusNotFound, "scholarship not found")
