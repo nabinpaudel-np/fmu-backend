@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/mail"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -452,21 +453,21 @@ func ResolveNames(rows []ParsedCollegeRow, validDegreeLevels, validMajors, valid
 	var out []errs.RowError
 	for i := range rows {
 		row := &rows[i]
-		ids, errs2 := resolveLookupOne(row.DegreeLevelNames, validDegreeLevels, "degree_levels")
+		ids, errs2 := resolveLookupOne(row.DegreeLevelNames, validDegreeLevels, "degree_levels", row.LineNumber)
 		if len(errs2) > 0 {
 			out = append(out, errs2...)
 			continue
 		}
 		row.DegreeLevelIDs = ids
 
-		ids, errs2 = resolveLookupOne(row.MajorNames, validMajors, "majors")
+		ids, errs2 = resolveLookupOne(row.MajorNames, validMajors, "majors", row.LineNumber)
 		if len(errs2) > 0 {
 			out = append(out, errs2...)
 			continue
 		}
 		row.MajorIDs = ids
 
-		ids, errs2 = resolveLookupOne(row.StudyFormatNames, validStudyFormats, "study_formats")
+		ids, errs2 = resolveLookupOne(row.StudyFormatNames, validStudyFormats, "study_formats", row.LineNumber)
 		if len(errs2) > 0 {
 			out = append(out, errs2...)
 			continue
@@ -476,32 +477,37 @@ func ResolveNames(rows []ParsedCollegeRow, validDegreeLevels, validMajors, valid
 	return out
 }
 
-func resolveLookupOne(names []string, lookup map[string]string, column string) ([]string, []errs.RowError) {
+func resolveLookupOne(names []string, lookup map[string]string, column string, line int) ([]string, []errs.RowError) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	out := make([]string, 0, len(names))
+	var rowErrs []errs.RowError
 	for _, n := range names {
 		key := strings.ToLower(strings.TrimSpace(n))
 		if id, ok := lookup[key]; ok {
 			out = append(out, id)
 			continue
 		}
-		// Surface the first unknown name with a list of valid ones.
-		if len(out) == 0 && len(lookup) > 0 {
-			samples := make([]string, 0, 10)
-			for k := range lookup {
-				samples = append(samples, k)
-				if len(samples) == 10 {
-					break
-				}
-			}
-			return nil, []errs.RowError{{
-				Column:  column,
-				Value:   n,
-				Message: fmt.Sprintf("unknown %s %q; valid examples: %s", strings.TrimSuffix(column, "s"), n, strings.Join(samples, ", ")),
-			}}
+		// Report every unknown name with the row it came from and a sorted
+		// sample of valid ones, so a typo is never dropped silently.
+		samples := make([]string, 0, len(lookup))
+		for k := range lookup {
+			samples = append(samples, k)
 		}
+		sort.Strings(samples)
+		if len(samples) > 10 {
+			samples = samples[:10]
+		}
+		rowErrs = append(rowErrs, errs.RowError{
+			Row:     line,
+			Column:  column,
+			Value:   n,
+			Message: fmt.Sprintf("unknown %s %q; valid examples: %s", strings.TrimSuffix(column, "s"), n, strings.Join(samples, ", ")),
+		})
+	}
+	if len(rowErrs) > 0 {
+		return nil, rowErrs
 	}
 	return out, nil
 }

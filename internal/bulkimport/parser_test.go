@@ -355,3 +355,10 @@ func equalSlices(a, b []string) bool {
 	}
 	return true
 }
+func TestResolveNames_ReportsEveryUnknownNameWithRow(t *testing.T) {
+	rows := []ParsedRow{{LineNumber: 7, DegreeLevelNames: []string{"Bachelor's", "Wizardry"}}}
+	got := ResolveNames(rows, map[string]string{"bachelor's": "d1"}, nil, nil)
+	if len(got) != 1 || got[0].Row != 7 || got[0].Column != "degree_levels" || got[0].Value != "Wizardry" {
+		t.Fatalf("got %+v, want one degree_levels error on row 7 for Wizardry", got)
+	}
+}
