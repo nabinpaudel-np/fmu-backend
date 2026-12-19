@@ -1291,7 +1291,7 @@ Header row is mandatory. Headers are matched case-insensitively after trim; a le
 | `name` | string | always | max 255 |
 | `slug` | string | always | normalized (lowercased + trimmed); 2–255 chars |
 | `overview` | text | `published` | |
-| `excerpt` | string ≤500 | optional | |
+| `excerpt` | string ≤500 | `published` | |
 | `country` | string | `published` | |
 | `continent` | string ≤100 | optional | |
 | `state` | string | optional | |
@@ -1300,8 +1300,8 @@ Header row is mandatory. Headers are matched case-insensitively after trim; a le
 | `full_location` | string | optional | |
 | `cover_image` | URL | optional | http(s) only |
 | `logo` | URL | optional | http(s) only |
-| `institution_type` | string | `published` | |
-| `campus_setting` | string | `published` | |
+| `institution_type` | string | optional | Old mixed type. An empty `ownership` / `us_program_length` is worked out from it (`Public`, `Private (Non-Profit)`, `2-Year`...). |
+| `campus_setting` | string | optional | |
 | `in_state_tuition` | number | optional | |
 | `out_of_state_tuition` | number | optional | |
 | `international_tuition` | number | optional | |
@@ -1317,7 +1317,7 @@ Header row is mandatory. Headers are matched case-insensitively after trim; a le
 | `act_range` | string | optional | |
 | `on_campus_housing` | bool | optional | |
 | `freshmen_required_on_campus` | bool | optional | |
-| `contact_email` | email | `published` | RFC 5322 |
+| `contact_email` | email | optional | RFC 5322 |
 | `contact_phone` | string | optional | |
 | `website` | URL | `published` | http(s) only |
 | `avg_high_school_gpa` | number 0–5 | optional | |
@@ -1333,9 +1333,25 @@ Header row is mandatory. Headers are matched case-insensitively after trim; a le
 | `housing_type` | string | optional | |
 | `seo_title` | string ≤70 | optional | |
 | `seo_description` | string ≤160 | optional | |
-| `degree_levels` | pipe-separated names | `published` (≥1) | resolved by name (case-insensitive) against the `degree_levels` lookup table |
-| `majors` | pipe-separated names | `published` (≥1) | resolved by name against `majors` |
+| `degree_levels` | pipe-separated names | optional | resolved by name (case-insensitive) against the `degree_levels` lookup table. Old names `Associate` / `Diploma` still map to "Diploma / associate degree" |
+| `majors` | pipe-separated names | optional | resolved by name against `majors`. The old name `Business` still maps to "Business & Management" |
 | `study_formats` | pipe-separated names | optional | resolved by name against `study_formats` |
+| `ownership` | enum | `published` | `public`, `private_non_profit`, `private_for_profit`, `not_stated`. Blank = worked out from `institution_type` |
+| `institution_category` | enum | optional | `university` (default), `college`, `institute_of_technology`, `university_of_applied_sciences`, `community_college`, `other` |
+| `us_program_length` | enum | optional | `2_year`, `4_year` (US only) |
+| `also_known_as` | pipe-separated text | optional | |
+| `languages_of_instruction` | pipe-separated text | optional | |
+| `intake_months` | pipe-separated ints 1–12 | optional | `9\|1` |
+| `international_admissions_url` | URL | optional | |
+| `apply_url` | URL | optional | |
+| `application_route` | enum | optional | `direct`, `ucas`, `common_app`, `uni_assist`, `national_portal`, `agent_only`, `varies` |
+| `housing_status` | enum | optional | `guaranteed_first_year_international`, `available_not_guaranteed`, `none`, `not_stated` |
+| `accommodation_url` | URL | optional | |
+| `enquiry_email` | email | optional | private, never shown publicly |
+| `source_urls` | pipe-separated URLs | `published` (≥1) | stored as `sources` |
+| `last_verified_on` | date `YYYY-MM-DD` | `published` | |
+
+The college upload (`POST /api/v1/colleges/bulk`) takes the same profile columns, except that `ownership` is never required and `institution_category` defaults to `college`. It also takes `relationship_to_university` (`affiliated`, `constituent`, `pathway_partner`, `independent`) and `degree_awarded_by`. Published college rows need `excerpt`, `overview`, `country`, `city`, `source_urls` and `last_verified_on`.
 
 > Multi-value columns use `|` (pipe) as the inner separator to avoid CSV-escaping trouble. Names are matched against the live lookup tables — get the current valid list from `GET /api/v1/universities/lookups`. Unknown names reject the whole upload; the response surfaces the offending name along with valid examples.
 
@@ -1350,8 +1366,8 @@ Header row is mandatory. Headers are matched case-insensitively after trim; a le
 #### Example: minimal happy CSV
 
 ```csv
-name,slug,country,continent,city,institution_type,campus_setting,contact_email,website,overview,degree_levels,majors
-Massachusetts Institute of Technology,mit,US,North America,Cambridge,Private,Urban,admissions@mit.edu,https://www.mit.edu,MIT is a private research university.,Bachelors|Masters|PhD,Computer Science|Mathematics
+name,slug,excerpt,country,city,website,overview,ownership,source_urls,last_verified_on,degree_levels,majors
+Massachusetts Institute of Technology,mit,Private research university.,US,Cambridge,https://www.mit.edu,MIT is a private research university.,private_non_profit,https://www.mit.edu/about/,2026-12-01,Bachelor's|Master's|Doctorate,Computer Science|Mathematics & Statistics
 ```
 
 #### Example request

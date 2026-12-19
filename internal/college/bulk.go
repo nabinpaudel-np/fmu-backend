@@ -21,7 +21,10 @@ import (
 	"strconv"
 	"strings"
 
+	"fmu-backend/internal/bulkimport"
 	"fmu-backend/internal/errs"
+	"fmu-backend/internal/profilefields"
+	"fmu-backend/internal/taxonomy"
 )
 
 // maxRowErrors caps the per-row error list so a wildly malformed upload
@@ -85,6 +88,11 @@ type ParsedCollegeRow struct {
 	DegreeLevelIDs   []string
 	MajorIDs         []string
 	StudyFormatIDs   []string
+
+	// Profile holds the global profile columns (see
+	// bulkimport.ProfileColumns); CollegeProfile the college-only ones.
+	Profile        profilefields.Fields
+	CollegeProfile profilefields.CollegeFields
 }
 
 // ParseResult is the output of Parse: every row the parser saw, plus all
@@ -310,9 +318,11 @@ func decodeCollegeRow(record []string, idx map[string]int, line int, status stri
 	}
 	row.Slug = slug
 
-	// excerpt (optional, max 500)
+	// excerpt (required when status=published, max 500)
 	row.Excerpt = strings.TrimSpace(get("excerpt"))
-	if utf8Width(row.Excerpt) > 500 {
+	if status == StatusPublished && row.Excerpt == "" {
+		errs2 = append(errs2, errs.RowError{Row: line, Column: "excerpt", Message: "is required when status=published"})
+	} else if utf8Width(row.Excerpt) > 500 {
 		errs2 = append(errs2, errs.RowError{Row: line, Column: "excerpt", Value: row.Excerpt, Message: "must not exceed 500 characters"})
 	}
 
@@ -333,6 +343,9 @@ func decodeCollegeRow(record []string, idx map[string]int, line int, status stri
 	}
 	row.State = strings.TrimSpace(get("state"))
 	row.City = strings.TrimSpace(get("city"))
+	if status == StatusPublished && row.City == "" {
+		errs2 = append(errs2, errs.RowError{Row: line, Column: "city", Message: "is required when status=published"})
+	}
 	row.FullLocation = strings.TrimSpace(get("full_location"))
 	row.Zipcode = strings.TrimSpace(get("zipcode"))
 	row.FullAddress = strings.TrimSpace(get("full_address"))
@@ -432,6 +445,36 @@ func decodeCollegeRow(record []string, idx map[string]int, line int, status stri
 	row.DegreeLevelNames = cleanSplit(get("degree_levels"))
 	row.MajorNames = cleanSplit(get("majors"))
 	row.StudyFormatNames = cleanSplit(get("study_formats"))
+
+	// Global profile columns, with the rest of the publish rule (a source
+	// URL and the last verified date). Ownership isn't required for
+	// colleges.
+	profile, profileErrs := bulkimport.ParseProfile(get, line, bulkimport.ProfileOpts{
+		Status:          status,
+		DefaultCategory: "college",
+		InstitutionType: row.InstitutionType,
+	}, false)
+	errs2 = append(errs2, profileErrs...)
+	row.Profile = profile
+
+	// College-only columns. Bulk colleges have no parent, so the
+	// relationship is optional here.
+	if raw := strings.TrimSpace(get("relationship_to_university")); raw != "" {
+		v := strings.ToLower(raw)
+		if !taxonomy.Has(taxonomy.CollegeRelationship, v) {
+			errs2 = append(errs2, errs.RowError{Row: line, Column: "relationship_to_university", Value: raw,
+				Message: "must be one of: " + strings.Join(taxonomy.Values(taxonomy.CollegeRelationship), ", ")})
+		} else {
+			row.CollegeProfile.RelationshipToUniversity = &v
+		}
+	}
+	if raw := strings.TrimSpace(get("degree_awarded_by")); raw != "" {
+		if utf8Width(raw) > 255 {
+			errs2 = append(errs2, errs.RowError{Row: line, Column: "degree_awarded_by", Value: raw, Message: "must not exceed 255 characters"})
+		} else {
+			row.CollegeProfile.DegreeAwardedBy = &raw
+		}
+	}
 
 	// Drop the row on any error; never insert a row with a known problem.
 	if len(errs2) > 0 {
@@ -655,4 +698,12 @@ var collegeColumnDefs = map[string]struct{}{
 	"seo_title": {}, "seo_description": {},
 	// multi-value name lookups
 	"degree_levels": {}, "majors": {}, "study_formats": {},
+	// college-only profile columns (the shared ones are added in init)
+	"relationship_to_university": {}, "degree_awarded_by": {},
+}
+
+func init() {
+	for _, c := range bulkimport.ProfileColumns {
+		collegeColumnDefs[c] = struct{}{}
+	}
 }

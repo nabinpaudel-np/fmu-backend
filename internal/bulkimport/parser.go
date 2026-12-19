@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"fmu-backend/internal/errs"
+	"fmu-backend/internal/profilefields"
 )
 
 // maxRowErrors caps the per-row error list so a wildly malformed upload
@@ -101,6 +102,10 @@ type ParsedRow struct {
 	DegreeLevelIDs   []string
 	MajorIDs         []string
 	StudyFormatIDs   []string
+
+	// Profile holds the global profile columns (ownership, category,
+	// sources, last verified and so on). See ProfileColumns.
+	Profile profilefields.Fields
 }
 
 // ParseResult is the output of Parse: every row the parser saw, plus all
@@ -327,7 +332,9 @@ func decodeRow(record []string, idx map[string]int, line int, status string) (Pa
 
 	// excerpt (optional, max 500)
 	row.Excerpt = strings.TrimSpace(get("excerpt"))
-	if utf8Width(row.Excerpt) > 500 {
+	if status == StatusPublished && row.Excerpt == "" {
+		errs2 = append(errs2, errs.RowError{Row: line, Column: "excerpt", Message: "is required when status=published"})
+	} else if utf8Width(row.Excerpt) > 500 {
 		errs2 = append(errs2, errs.RowError{Row: line, Column: "excerpt", Value: row.Excerpt, Message: "must not exceed 500 characters"})
 	}
 
@@ -367,11 +374,10 @@ func decodeRow(record []string, idx map[string]int, line int, status string) (Pa
 		errs2 = append(errs2, errs.RowError{Row: line, Column: "maps_url", Value: row.MapsUrl, Message: msg})
 	}
 
-	// institution_type, campus_setting (required when published)
+	// institution_type is the old mixed type column, now optional: the
+	// publish rule uses ownership + institution_category instead, and an
+	// empty ownership is worked out from institution_type when it can be.
 	row.InstitutionType = strings.TrimSpace(get("institution_type"))
-	if status == StatusPublished && row.InstitutionType == "" {
-		errs2 = append(errs2, errs.RowError{Row: line, Column: "institution_type", Message: "is required when status=published"})
-	}
 	// campus_setting is optional even when published; admins may import
 	// a row that hasn't been classified yet and fill it in via the
 	// per-university edit endpoint later.
@@ -483,9 +489,7 @@ func decodeRow(record []string, idx map[string]int, line int, status string) (Pa
 
 	// contact_email, contact_phone, website
 	row.ContactEmail = strings.TrimSpace(get("contact_email"))
-	if status == StatusPublished && row.ContactEmail == "" {
-		errs2 = append(errs2, errs.RowError{Row: line, Column: "contact_email", Message: "is required when status=published"})
-	} else if row.ContactEmail != "" {
+	if row.ContactEmail != "" {
 		if _, err := mail.ParseAddress(row.ContactEmail); err != nil {
 			errs2 = append(errs2, errs.RowError{Row: line, Column: "contact_email", Value: row.ContactEmail, Message: "must be a valid email address"})
 		}
@@ -534,6 +538,16 @@ func decodeRow(record []string, idx map[string]int, line int, status string) (Pa
 	row.DegreeLevelNames = cleanSplit(get("degree_levels"))
 	row.MajorNames = cleanSplit(get("majors"))
 	row.StudyFormatNames = cleanSplit(get("study_formats"))
+
+	// Global profile columns, with the rest of the publish rule
+	// (ownership, a source URL, last verified date).
+	profile, profileErrs := ParseProfile(get, line, ProfileOpts{
+		Status:          status,
+		DefaultCategory: "university",
+		InstitutionType: row.InstitutionType,
+	}, true)
+	errs2 = append(errs2, profileErrs...)
+	row.Profile = profile
 
 	// Drop the row on any error; never insert a row with a known problem.
 	if len(errs2) > 0 {
@@ -792,4 +806,11 @@ var columnDefs = map[string]struct{}{
 	"seo_title": {}, "seo_description": {},
 	// multi-value name lookups
 	"degree_levels": {}, "majors": {}, "study_formats": {},
+	// global profile columns: see ProfileColumns (added in init)
+}
+
+func init() {
+	for _, c := range ProfileColumns {
+		columnDefs[c] = struct{}{}
+	}
 }

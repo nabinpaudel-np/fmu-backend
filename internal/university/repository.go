@@ -893,8 +893,20 @@ func (r *universityRepository) BulkInsertUniversities(
 		}
 		inserted = append(inserted, ids...)
 
-		for i, ins := range ids {
-			plan := chunk[i]
+		// Match by slug: rows skipped by ON CONFLICT are missing from ids,
+		// so positions in ids and chunk don't line up.
+		bySlug := make(map[string]bulkInsertPlan, len(chunk))
+		for _, p := range chunk {
+			bySlug[p.params.Slug] = p
+		}
+		for _, ins := range ids {
+			plan, ok := bySlug[ins.Slug]
+			if !ok {
+				continue
+			}
+			if err = profilefields.Apply(ctx, tx, "universities", ins.ID, plan.extra); err != nil {
+				return nil, err
+			}
 			if len(plan.lookupIDs.DegreeLevelIDs) > 0 {
 				if err = q.InsertUniversityDegreeLevels(ctx, sqlc.InsertUniversityDegreeLevelsParams{
 					UniversityID: ins.ID,
@@ -935,6 +947,8 @@ func (r *universityRepository) BulkInsertUniversities(
 type bulkInsertPlan struct {
 	params    sqlc.CreateUniversityParams
 	lookupIDs lookupIDs
+	// extra are the profile field columns, applied after the row lands.
+	extra []profilefields.Set
 }
 
 // bulkInsertChunk runs one multi-row INSERT for the supplied plans and
