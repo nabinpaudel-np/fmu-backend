@@ -695,6 +695,8 @@ func (r *collegeRepository) ListExistingCollegeSlugs(ctx context.Context, slugs 
 type collegeBulkInsertPlan struct {
 	params    sqlc.CreateCollegeParams
 	lookupIDs lookupIDs
+	// extra are the profile field columns, applied after the row lands.
+	extra []profilefields.Set
 }
 
 // bulkInsertChunkSize bounds the number of VALUES tuples per round-trip.
@@ -746,8 +748,20 @@ func (r *collegeRepository) BulkInsertColleges(
 		}
 		inserted = append(inserted, ids...)
 
-		for i, ins := range ids {
-			plan := chunk[i]
+		// Match by slug: rows skipped by ON CONFLICT are missing from ids,
+		// so positions in ids and chunk don't line up.
+		bySlug := make(map[string]collegeBulkInsertPlan, len(chunk))
+		for _, p := range chunk {
+			bySlug[p.params.Slug] = p
+		}
+		for _, ins := range ids {
+			plan, ok := bySlug[ins.Slug]
+			if !ok {
+				continue
+			}
+			if err = profilefields.Apply(ctx, tx, "colleges", ins.ID, plan.extra); err != nil {
+				return nil, err
+			}
 			if len(plan.lookupIDs.DegreeLevelIDs) > 0 {
 				if err = q.InsertCollegeDegreeLevels(ctx, sqlc.InsertCollegeDegreeLevelsParams{
 					CollegeID: ins.ID,

@@ -202,8 +202,9 @@ func TestParse_EmbeddedNewline(t *testing.T) {
 func TestParse_MissingRequired(t *testing.T) {
 	res := Parse(read(t, "missing_required.csv"), StatusPublished)
 
-	// Row is missing contact_email, website, and overview — all required
-	// when status=published. The handler refuses the upload if any errors
+	// Row is missing excerpt, website, overview, ownership, source_urls and
+	// last_verified_on — all required when status=published (contact_email
+	// is optional since the 2026-12-20 publish rule). The handler refuses the upload if any errors
 	// surface; the parser still reports each missing field for the
 	// admin's benefit.
 	if len(res.Errors) == 0 {
@@ -213,7 +214,7 @@ func TestParse_MissingRequired(t *testing.T) {
 	for _, e := range res.Errors {
 		cols[e.Column] = true
 	}
-	for _, want := range []string{"contact_email", "website", "overview"} {
+	for _, want := range []string{"excerpt", "website", "overview", "ownership", "source_urls", "last_verified_on"} {
 		if !cols[want] {
 			t.Errorf("expected error on column %q, got %+v", want, res.Errors)
 		}
@@ -256,13 +257,13 @@ func TestParse_PublishedAllowsEmptyClassificationFields(t *testing.T) {
 	}{
 		{
 			name: "columns omitted",
-			csv: "name,slug,country,city,institution_type,overview,contact_email,website\n" +
-				"Acme U,acme-u,US,Springfield,Public,A university.,admissions@acme.edu,https://acme.edu\n",
+			csv: "name,slug,excerpt,country,city,institution_type,overview,contact_email,website,source_urls,last_verified_on\n" +
+				"Acme U,acme-u,Short.,US,Springfield,Public,A university.,admissions@acme.edu,https://acme.edu,https://acme.edu/facts,2026-12-01\n",
 		},
 		{
 			name: "columns present but blank",
-			csv: "name,slug,country,city,institution_type,overview,contact_email,website,campus_setting,degree_levels,majors\n" +
-				"Acme U,acme-u,US,Springfield,Public,A university.,admissions@acme.edu,https://acme.edu,,,\n",
+			csv: "name,slug,excerpt,country,city,institution_type,overview,contact_email,website,source_urls,last_verified_on,campus_setting,degree_levels,majors\n" +
+				"Acme U,acme-u,Short.,US,Springfield,Public,A university.,admissions@acme.edu,https://acme.edu,https://acme.edu/facts,2026-12-01,,,\n",
 		},
 	}
 	for _, tc := range cases {

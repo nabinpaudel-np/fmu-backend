@@ -7,6 +7,8 @@
 // 20261219000001_institution_programs.up.sql; keep the two in sync.
 package taxonomy
 
+import "strings"
+
 // Option is a {value, label} pair served by the lookups endpoints so the
 // admin forms and the public pages use the same wording as the API.
 type Option struct {
@@ -378,4 +380,30 @@ func SupportServiceUSOnly(name string) bool {
 		}
 	}
 	return false
+}
+
+// LegacyLookupNames maps lookup names used before the 2026-12-20 renames
+// (lower case) to their current names. CSV uploads and other name-based
+// inputs keep accepting the old names through AddLegacyNames.
+var LegacyLookupNames = map[string]string{
+	"associate":                    "Diploma / associate degree",
+	"diploma":                      "Diploma / associate degree",
+	"business":                     "Business & Management",
+	"international student center": "International student office",
+	"disability services":          "Disability support",
+}
+
+// AddLegacyNames adds the old names to a lower-cased name → id map, each
+// pointing at the id of its current name. Names already in the map and
+// names whose current name isn't in the map are left alone, so it is safe
+// to call on any lookup table.
+func AddLegacyNames(m map[string]string) {
+	for old, cur := range LegacyLookupNames {
+		if _, ok := m[old]; ok {
+			continue
+		}
+		if id, ok := m[strings.ToLower(cur)]; ok {
+			m[old] = id
+		}
+	}
 }

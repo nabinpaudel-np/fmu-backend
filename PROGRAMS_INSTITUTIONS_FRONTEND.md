@@ -456,3 +456,29 @@ New 4xx cases the forms should show:
   data is stored as rows, and the filters come later.
 - **Currency conversion** for display. Show the original currency only.
 - **Bulk upload** of institution programs (CSV).
+
+---
+
+## 9. Bulk CSV upload (universities and colleges)
+
+The upload endpoints are unchanged. What changed:
+
+- **New publish rule.** Published rows need the same fields as the single
+  forms. `institution_type`, `campus_setting` and `contact_email` are no
+  longer required.
+  - Universities: `excerpt`, `ownership`, `source_urls` (pipe-separated) and
+    `last_verified_on`. An empty `ownership` is worked out from
+    `institution_type`.
+  - Colleges: `excerpt`, `city`, `source_urls` and `last_verified_on`.
+- **New optional columns.** The column list is in `API.md`.
+  - `ownership`, `institution_category` and `us_program_length`.
+  - `also_known_as` and `languages_of_instruction`.
+  - `intake_months`.
+  - `international_admissions_url`, `apply_url` and `application_route`.
+  - `housing_status` and `accommodation_url`.
+  - `enquiry_email`.
+  - Colleges also take `relationship_to_university` and `degree_awarded_by`.
+- **Old lookup names still work.** `Associate`, `Diploma` and `Business` are
+  still accepted in CSV files, and in the scholarship upload too.
+- Show the row errors exactly as before. The new columns produce the same
+  `{row, column, value, message}` errors.

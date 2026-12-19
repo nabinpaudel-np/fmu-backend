@@ -12,6 +12,7 @@ import (
 	"fmu-backend/internal/auth"
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
+	"fmu-backend/internal/taxonomy"
 	"fmu-backend/internal/pagination"
 	"fmu-backend/internal/profilefields"
 	"fmu-backend/internal/richtext"
@@ -452,6 +453,7 @@ func (s *collegeService) BulkUpload(ctx context.Context, status string, rows []P
 		plans = append(plans, collegeBulkInsertPlan{
 			params:    toCreateCollegeParams(parsedRowToRequest(row, status)),
 			lookupIDs: lookupIDsFromParsedRow(row),
+			extra:     append(row.Profile.Sets(suppliedBy(ctx)), row.CollegeProfile.Sets()...),
 		})
 	}
 
@@ -485,6 +487,9 @@ func (s *collegeService) nameLookup(
 	for _, r := range rows {
 		out[strings.ToLower(r.Name)] = r.ID
 	}
+	// Names from before the 2026-12-20 renames ("Associate", "Business")
+	// keep working in CSV files.
+	taxonomy.AddLegacyNames(out)
 	return out, nil
 }
 

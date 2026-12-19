@@ -590,6 +590,7 @@ func (s *universityService) BulkUpload(ctx context.Context, status string, rows 
 				MajorIDs:       row.MajorIDs,
 				StudyFormatIDs: row.StudyFormatIDs,
 			},
+			extra: row.Profile.Sets(suppliedBy(ctx)),
 		})
 	}
 
@@ -626,6 +627,9 @@ func (s *universityService) nameLookup(
 	for _, r := range rows {
 		out[strings.ToLower(r.Name)] = r.ID
 	}
+	// Names from before the 2026-12-20 renames ("Associate", "Business")
+	// keep working in CSV files.
+	taxonomy.AddLegacyNames(out)
 	return out, nil
 }
 

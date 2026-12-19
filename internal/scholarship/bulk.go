@@ -25,6 +25,7 @@ import (
 	"fmu-backend/internal/bulkimport"
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
+	"fmu-backend/internal/taxonomy"
 	"fmu-backend/internal/validator"
 )
 
@@ -624,6 +625,8 @@ func newNameTable(pairs map[string]string) nameTable {
 		t.names = append(t.names, name)
 	}
 	sort.Strings(t.names)
+	// Names from before the 2026-12-20 renames ("Business") keep working.
+	taxonomy.AddLegacyNames(t.ids)
 	return t
 }
 
