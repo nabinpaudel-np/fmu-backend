@@ -26,6 +26,8 @@ type lookupIDs struct {
 
 type ScholarshipRepository interface {
 	Create(ctx context.Context, params sqlc.CreateScholarshipParams, ids lookupIDs) (sqlc.Scholarship, error)
+	BulkCreate(ctx context.Context, plans []bulkPlan) (int, error)
+	ResolveSlugs(ctx context.Context, table string, slugs []string) (map[string]string, error)
 	Patch(ctx context.Context, id string, req *UpdateScholarshipRequest) (sqlc.Scholarship, error)
 	Get(ctx context.Context, q pagination.Query, f Filters) ([]ScholarshipListItem, int64, error)
 	GetByID(ctx context.Context, id string) (sqlc.Scholarship, error)
@@ -64,14 +66,74 @@ func (r *scholarshipRepository) Create(ctx context.Context, params sqlc.CreateSc
 	if err != nil {
 		return sqlc.Scholarship{}, err
 	}
-	defer func() {
-		if err != nil {
-			tx.Rollback(ctx)
-		}
-	}()
+	// Rollback after a successful Commit is a no-op.
+	defer tx.Rollback(ctx)
+
+	row, err := createInTx(ctx, r.queries.WithTx(tx), params, ids)
+	if err != nil {
+		return sqlc.Scholarship{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sqlc.Scholarship{}, err
+	}
+	return row, nil
+}
+
+// BulkCreate inserts every plan in one transaction: either all rows land or
+// none do. A failure is wrapped with the CSV line it came from.
+func (r *scholarshipRepository) BulkCreate(ctx context.Context, plans []bulkPlan) (int, error) {
+	if len(plans) == 0 {
+		return 0, nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
 
 	q := r.queries.WithTx(tx)
+	for _, p := range plans {
+		if _, err := createInTx(ctx, q, p.params, p.ids); err != nil {
+			return 0, &bulkRowError{Line: p.line, Err: err}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return len(plans), nil
+}
 
+// slugTables are the tables ResolveSlugs may read. The table name is
+// interpolated into SQL, so it must come from this list.
+var slugTables = map[string]bool{"scholarships": true, "universities": true, "colleges": true}
+
+// ResolveSlugs returns slug → id for the slugs that exist in table.
+func (r *scholarshipRepository) ResolveSlugs(ctx context.Context, table string, slugs []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(slugs) == 0 {
+		return out, nil
+	}
+	if !slugTables[table] {
+		return nil, fmt.Errorf("resolve slugs: table %q not allowed", table)
+	}
+	rows, err := r.pool.Query(ctx, "SELECT slug, id::text FROM "+table+" WHERE slug = ANY($1::text[])", slugs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug, id string
+		if err := rows.Scan(&slug, &id); err != nil {
+			return nil, err
+		}
+		out[slug] = id
+	}
+	return out, rows.Err()
+}
+
+// createInTx inserts one scholarship and its junction rows using q, which
+// must be bound to a transaction the caller commits.
+func createInTx(ctx context.Context, q *sqlc.Queries, params sqlc.CreateScholarshipParams, ids lookupIDs) (sqlc.Scholarship, error) {
 	missing, err := validateReferences(ctx, q, ids)
 	if err != nil {
 		return sqlc.Scholarship{}, err
@@ -141,10 +203,6 @@ func (r *scholarshipRepository) Create(ctx context.Context, params sqlc.CreateSc
 		}); err != nil {
 			return sqlc.Scholarship{}, err
 		}
-	}
-
-	if err = tx.Commit(ctx); err != nil {
-		return sqlc.Scholarship{}, err
 	}
 	return row, nil
 }

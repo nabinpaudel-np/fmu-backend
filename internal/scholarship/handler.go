@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"fmu-backend/internal/auth"
+	"fmu-backend/internal/bulkimport"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
 	"fmu-backend/internal/response"
@@ -347,4 +350,98 @@ func (h *ScholarshipHandler) GetDemographics(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	response.Success(w, http.StatusOK, pagination.ItemsResponse[DemographicResponse]{Items: items})
+}
+
+// BulkUpload handles POST /api/v1/scholarships/bulk: a multipart upload with
+// `file` (the CSV) and an optional `status` ("draft" or "published", default
+// "draft"). All-or-nothing: any row error returns 400 with every problem by
+// row and column, and nothing is inserted. Rows whose slug already exists
+// are skipped, not updated.
+func (h *ScholarshipHandler) BulkUpload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, bulkimport.MaxCSVBytes)
+	if err := r.ParseMultipartForm(bulkimport.MaxCSVBytes); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			response.Error(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("file exceeds %d bytes", bulkimport.MaxCSVBytes))
+			return
+		}
+		response.Error(w, http.StatusBadRequest, "invalid multipart form")
+		return
+	}
+	// Read status only after the size-capped parse; FormValue on an unparsed
+	// request would read the body without the cap.
+	status, err := bulkimport.ValidateStatus(r.FormValue("status"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "file is required (multipart field 'file')")
+		return
+	}
+	defer file.Close()
+	if header.Size <= 0 {
+		response.Error(w, http.StatusBadRequest, "file is empty")
+		return
+	}
+
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(file, head)
+	mime := http.DetectContentType(head[:n])
+	if !strings.HasPrefix(mime, "text/") && mime != "application/csv" && mime != "application/octet-stream" {
+		response.Error(w, http.StatusUnsupportedMediaType, fmt.Sprintf("mime type %s is not allowed (expected CSV)", mime))
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		response.Error(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+
+	parsed := ParseScholarshipCSV(file, status)
+	if len(parsed.Errors) > 0 {
+		writeBulkErrors(w, http.StatusBadRequest, bulkimport.CapErrorCount(parsed.Errors))
+		return
+	}
+
+	res, err := h.svc.BulkUpload(r.Context(), parsed.Rows)
+	if err != nil {
+		var bulkErr *errs.BulkValidationError
+		if errors.As(err, &bulkErr) {
+			writeBulkErrors(w, http.StatusBadRequest, bulkErr.Errors)
+			return
+		}
+		var rowErr *bulkRowError
+		if errors.As(err, &rowErr) {
+			code := http.StatusBadRequest
+			msg := rowErr.Err.Error()
+			if errors.Is(err, errs.ErrScholarshipSlugTaken) {
+				// Another admin created this slug while the upload ran.
+				code = http.StatusConflict
+				msg = "a scholarship with this slug was created while the upload ran; re-upload to skip it"
+			} else if !errors.Is(err, errs.ErrScholarshipProviderNotFound) {
+				var refErr *errs.InvalidReferencesError
+				if !errors.As(err, &refErr) {
+					log.Default().Printf("scholarship bulk upload failed: %v", err)
+					response.Error(w, http.StatusInternalServerError, "something went wrong")
+					return
+				}
+			}
+			writeBulkErrors(w, code, []errs.RowError{{Row: rowErr.Line, Column: "slug", Message: msg}})
+			return
+		}
+		log.Default().Printf("scholarship bulk upload failed: %v", err)
+		response.Error(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+	response.Success(w, http.StatusOK, res)
+}
+
+// writeBulkErrors writes the {created, skipped_existing, errors[]} envelope
+// the university and college bulk endpoints use for failures.
+func writeBulkErrors(w http.ResponseWriter, code int, rowErrs []errs.RowError) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(&BulkUploadResponse{Errors: rowErrs})
 }

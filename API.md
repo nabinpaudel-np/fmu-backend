@@ -3557,6 +3557,7 @@ Scholarships are a filterable public directory of funding opportunities. Reads a
 | `GET /api/v1/scholarships/education-levels` | public |
 | `GET /api/v1/scholarships/demographics`     | public |
 | `POST /api/v1/scholarships`                 | admin  |
+| `POST /api/v1/scholarships/bulk`            | admin (CSV upload, all-or-nothing) |
 | `PATCH /api/v1/scholarships/{id}`           | admin  |
 | `POST /api/v1/scholarships/{id}/publish`    | admin  |
 | `DELETE /api/v1/scholarships/{id}`          | admin  |
@@ -3741,6 +3742,42 @@ curl -b cookies.txt -X POST http://localhost:3000/api/v1/scholarships \
 | `major_ids`                       | uuid[]     | FK → `majors`                                                      |
 | `demographic_ids`                 | uuid[]     | FK → `demographics`                                                |
 | `status`                          | enum       | `draft` / `published` (default `published`)                        |
+
+### POST `/api/v1/scholarships/bulk`
+
+Bulk-create scholarships from a CSV, the same way as `POST /api/v1/universities/bulk`.
+
+**Auth:** admin. **Body:** `multipart/form-data` with `file` (the CSV, max 20 MiB) and optional `status` (`draft` default, or `published`; applies to every row).
+
+- **All-or-nothing.** Any row error returns `400` with every problem as `{row, column, value, message}` and nothing is inserted. Row 1 is the first row under the header.
+- **Create only.** A row whose `slug` already exists is skipped and counted in `skipped_existing`; it is not updated.
+- Every row goes through the same validation as `POST /api/v1/scholarships`. With `status=published`, `title`, `slug`, `description` and `award_amount` are required; drafts need only `title` and `slug`.
+- Headers are case-insensitive; an unknown header rejects the file. Only `title` and `slug` columns are required in the header.
+- Multi-value cells use `|` between values.
+- Enum cells accept the API value or its label, case-insensitive (`tuition_only` or `Tuition only`).
+- Lookup columns (`education_levels`, `majors`, `demographics`) take names, not IDs. `host_university_slugs`, `provider_university_slug` and `provider_college_slug` take slugs.
+- Coverage is one column per item (`coverage_tuition`, `coverage_living_allowance`, `coverage_housing`, `coverage_travel`, `coverage_visa`, `coverage_health_insurance`, `coverage_other`). Each holds a status, optionally followed by `: amount`, e.g. `covered: €1,400/month`. `coverage_other` needs `coverage_other_note`. `funding_type` is derived from coverage when blank.
+- Dates are `YYYY-MM-DD` (or full RFC 3339). A bare date is read in `deadline_timezone` (UTC if blank). `application_deadline` means the end of that day (23:59:59).
+- `sources` is a `|`-separated list of URLs.
+- Not in the CSV: `faqs`, `related_guides`, related scholarships and related programs. Add those via PATCH.
+
+Columns: `title, slug, description, overview, logo, cover_image, cover_image_alt, og_image, provider_type, provider_name, provider_university_slug, provider_college_slug, contact_email, contact_phone, official_info_url, application_url, host_countries, host_institutions, host_university_slugs, country, state, city, award_amount, award_min, award_max, award_currency, award_original_min, award_original_max, award_usd_converted_on, number_of_awards, is_renewable, duration, coverage_tuition, coverage_living_allowance, coverage_housing, coverage_travel, coverage_visa, coverage_health_insurance, coverage_other, coverage_other_note, funding_type, education_levels, majors, open_to_all_fields, demographics, nationality_scope, nationality_countries, min_gpa, requires_financial_need, academic_requirement, language_requirement, other_requirements, application_open_date, application_deadline, deadline_type, deadline_timezone, deadline_note, application_status_override, award_notification_date, intake, course_start_date, application_type, how_to_apply_steps, documents_required, documents_vary, documents_note, essay_required, essay_prompt, recommendation_letters_required, transcript_requirement, portfolio_required, things_to_know, last_verified_on, sources, seo_title, seo_description, is_popular, is_featured, internal_notes`
+
+**200**
+
+```json
+{ "success": true, "data": { "created": 12, "skipped_existing": 3, "errors": [] } }
+```
+
+**400**
+
+```json
+{ "created": 0, "skipped_existing": 0, "errors": [
+  { "row": 4, "column": "majors", "value": "Astrology", "message": "unknown value \"Astrology\"; valid values: Art & Design, Biology, ..." }
+] }
+```
+
+`409` with the same envelope means another admin created one of the slugs while the upload ran; re-upload to skip it.
 
 ### PATCH `/api/v1/scholarships/{id}`
 

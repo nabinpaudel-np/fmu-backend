@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 
+	"fmu-backend/internal/bulkimport"
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
@@ -12,6 +13,7 @@ import (
 
 type ScholarshipService interface {
 	Create(ctx context.Context, req *CreateScholarshipRequest) (*ScholarshipResponse, error)
+	BulkUpload(ctx context.Context, rows []ParsedScholarshipRow) (*BulkUploadResponse, error)
 	Update(ctx context.Context, id string, req *UpdateScholarshipRequest) (*ScholarshipResponse, error)
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, q pagination.Query, f Filters) ([]ScholarshipListItem, int64, error)
@@ -374,4 +376,82 @@ func (s *scholarshipService) GetDemographics(ctx context.Context) ([]Demographic
 	return toLookupItems(rows, func(d sqlc.Demographic) DemographicResponse {
 		return DemographicResponse{ID: d.ID, Name: d.Name}
 	}), nil
+}
+
+// BulkUpload resolves the name and slug columns of parsed CSV rows, skips
+// rows whose slug already exists, and inserts the rest in one transaction.
+// Unknown names or slugs reject the whole upload with a BulkValidationError.
+func (s *scholarshipService) BulkUpload(ctx context.Context, rows []ParsedScholarshipRow) (*BulkUploadResponse, error) {
+	res := &BulkUploadResponse{Errors: []errs.RowError{}}
+	if len(rows) == 0 {
+		return res, nil
+	}
+
+	eduRows, err := s.repo.GetEducationLevels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	majorRows, err := s.repo.GetMajors(ctx)
+	if err != nil {
+		return nil, err
+	}
+	demoRows, err := s.repo.GetDemographics(ctx)
+	if err != nil {
+		return nil, err
+	}
+	edu, majors, demos := map[string]string{}, map[string]string{}, map[string]string{}
+	for _, r := range eduRows {
+		edu[r.Name] = r.ID
+	}
+	for _, r := range majorRows {
+		majors[r.Name] = r.ID
+	}
+	for _, r := range demoRows {
+		demos[r.Name] = r.ID
+	}
+
+	var uniSlugs, collegeSlugs, slugs []string
+	for _, r := range rows {
+		slugs = append(slugs, r.Req.Slug)
+		uniSlugs = append(uniSlugs, r.HostUniversitySlugs...)
+		if r.ProviderUniversity != "" {
+			uniSlugs = append(uniSlugs, r.ProviderUniversity)
+		}
+		if r.ProviderCollege != "" {
+			collegeSlugs = append(collegeSlugs, r.ProviderCollege)
+		}
+	}
+	universities, err := s.repo.ResolveSlugs(ctx, "universities", uniSlugs)
+	if err != nil {
+		return nil, err
+	}
+	colleges, err := s.repo.ResolveSlugs(ctx, "colleges", collegeSlugs)
+	if err != nil {
+		return nil, err
+	}
+
+	ids, nameErrs := resolveBulkNames(rows, newNameTable(edu), newNameTable(majors), newNameTable(demos), universities, colleges)
+	if len(nameErrs) > 0 {
+		return nil, &errs.BulkValidationError{Errors: bulkimport.CapErrorCount(nameErrs)}
+	}
+
+	existing, err := s.repo.ResolveSlugs(ctx, "scholarships", slugs)
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]bulkPlan, 0, len(rows))
+	for i := range rows {
+		if _, dup := existing[rows[i].Req.Slug]; dup {
+			res.SkippedExisting++
+			continue
+		}
+		plans = append(plans, bulkPlan{line: rows[i].LineNumber, params: toCreateScholarshipParams(&rows[i].Req), ids: ids[i]})
+	}
+
+	created, err := s.repo.BulkCreate(ctx, plans)
+	if err != nil {
+		return nil, err
+	}
+	res.Created = created
+	return res, nil
 }
