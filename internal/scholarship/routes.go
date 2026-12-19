@@ -17,6 +17,8 @@ func RegisterRoutes(
 	// catalog content the admin curates. (Representative ownership is a planned
 	// follow-up; the university_id/college_id FKs are already in place for it.)
 	r.With(authMW, adminMW).Post("/api/v1/scholarships", h.Create)
+	// Bulk CSV upload: all-or-nothing, existing slugs are skipped.
+	r.With(authMW, adminMW).Post("/api/v1/scholarships/bulk", h.BulkUpload)
 	r.With(authMW, adminMW).Post("/api/v1/scholarships/{id}/publish", h.Publish)
 	r.With(authMW, adminMW).Patch("/api/v1/scholarships/{id}", h.Update)
 	r.With(authMW, adminMW).Delete("/api/v1/scholarships/{id}", h.Delete)
