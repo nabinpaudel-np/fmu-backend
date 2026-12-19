@@ -3,6 +3,7 @@ package university
 import (
 	"time"
 
+	"fmu-backend/internal/profilefields"
 	"fmu-backend/internal/programs"
 )
 
@@ -52,8 +53,10 @@ type CreateUniversityRequest struct {
 	CoverImage string `json:"cover_image" validate:"omitempty,url" example:"https://cdn.example.com/mit-cover.jpg"`
 	Logo       string `json:"logo" validate:"omitempty,url" example:"https://cdn.example.com/mit-logo.png"`
 
-	InstitutionType string `json:"institution_type" validate:"required" example:"Private"`
-	CampusSetting   string `json:"campus_setting" validate:"required" example:"Urban"`
+	// InstitutionType is the old mixed type. New forms send ownership +
+	// institution_category (+ us_program_length) instead.
+	InstitutionType string `json:"institution_type" validate:"omitempty" example:"Private"`
+	CampusSetting   string `json:"campus_setting" validate:"omitempty" example:"Urban"`
 
 	InStateTuition       float64 `json:"in_state_tuition" validate:"omitempty,gte=0" example:"57590"`
 	OutOfStateTuition    float64 `json:"out_of_state_tuition" validate:"omitempty,gte=0" example:"57590"`
@@ -74,7 +77,9 @@ type CreateUniversityRequest struct {
 	OnCampusHousing          bool `json:"on_campus_housing" example:"true"`
 	FreshmenRequiredOnCampus bool `json:"freshmen_required_on_campus" example:"true"`
 
-	ContactEmail string `json:"contact_email" validate:"required,email" example:"admissions@mit.edu"`
+	// ContactEmail is the public contact email. Optional: many universities
+	// use enquiry forms instead.
+	ContactEmail string `json:"contact_email" validate:"omitempty,email" example:"admissions@mit.edu"`
 	ContactPhone string `json:"contact_phone" validate:"omitempty" example:"+1-617-253-1000"`
 	Website      string `json:"website" validate:"required,url" example:"https://www.mit.edu"`
 
@@ -93,8 +98,10 @@ type CreateUniversityRequest struct {
 	SeoTitle         string  `json:"seo_title" validate:"omitempty,max=70" example:"MIT - Top Research University"`
 	SeoDescription   string  `json:"seo_description" validate:"omitempty,max=160" example:"Learn about MIT admissions, programs, and campus life."`
 
-	DegreeLevelIDs        []string `json:"degree_level_ids" validate:"required,min=1,dive,uuid"`
-	MajorIDs              []string `json:"major_ids" validate:"required,min=1,dive,uuid"`
+	// Degree levels and fields of study (major_ids) are a manual override:
+	// the page derives them from the institution programs once those exist.
+	DegreeLevelIDs        []string `json:"degree_level_ids" validate:"omitempty,dive,uuid"`
+	MajorIDs              []string `json:"major_ids" validate:"omitempty,dive,uuid"`
 	StudyFormatIDs        []string `json:"study_format_ids" validate:"omitempty,dive,uuid"`
 	SpecialAffiliationIDs []string `json:"special_affiliation_ids" validate:"omitempty,dive,uuid"`
 	AthleticIDs           []string `json:"athletic_ids" validate:"omitempty,dive,uuid"`
@@ -104,6 +111,8 @@ type CreateUniversityRequest struct {
 	// (every field is then required). "draft" loosens validation to just
 	// `name` + `slug` so an admin can stub the row and finish it later.
 	Status string `json:"status" validate:"omitempty,oneof=draft published" example:"published"`
+
+	profilefields.Fields
 }
 
 // PatchUniversityRequest is the body for PATCH /universities/{id}. All fields
@@ -174,6 +183,11 @@ type PatchUniversityRequest struct {
 	SpecialAffiliationIDs *[]string `json:"special_affiliation_ids,omitempty" validate:"omitempty,dive,uuid"`
 	AthleticIDs           *[]string `json:"athletic_ids,omitempty"           validate:"omitempty,dive,uuid"`
 	SupportServiceIDs     *[]string `json:"support_service_ids,omitempty"     validate:"omitempty,dive,uuid"`
+
+	profilefields.Fields
+
+	// SuppliedBy is set by the service from the caller's role.
+	SuppliedBy string `json:"-"`
 }
 
 type AllLookupsResponse struct {
@@ -311,4 +325,9 @@ type CreateUniversityResponse struct {
 	PublishedAt              *time.Time `json:"published_at" swaggertype:"string" example:"2026-07-30T12:00:00Z"`
 	CreatedAt                time.Time `json:"created_at"`
 	UpdatedAt                time.Time `json:"updated_at"`
+
+	// Profile fields from the 2026-12-20 spec (overview_html, ownership,
+	// fees, english_tests, faqs, sources...). Filled on create, patch,
+	// publish and get-by-id.
+	*profilefields.View
 }

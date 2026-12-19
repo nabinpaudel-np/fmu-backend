@@ -135,6 +135,16 @@ func (h *CollegeHandler) Create(w http.ResponseWriter, r *http.Request) {
 			response.ValidationError(w, http.StatusBadRequest, fields)
 			return
 		}
+	} else {
+		// Drafts still get the structured profile fields checked.
+		if err := validator.Validate.Struct(req.Fields); err != nil {
+			response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
+			return
+		}
+		if err := validator.Validate.Struct(req.CollegeFields); err != nil {
+			response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
+			return
+		}
 	}
 
 	res, err := h.collegeService.Create(r.Context(), &req)
@@ -151,14 +161,17 @@ func (h *CollegeHandler) Create(w http.ResponseWriter, r *http.Request) {
 			response.ValidationError(w, http.StatusBadRequest, details)
 			return
 		}
+		var refErr *errs.InvalidReferencesError
 		switch {
+		case errors.As(err, &refErr):
+			response.Error(w, http.StatusBadRequest, refErr.Error())
 		case errors.Is(err, errs.ErrCollegeSlugTaken):
 			response.Error(w, http.StatusConflict, err.Error())
 		case errors.Is(err, errs.ErrCollegeUniversityNotFound):
 			response.Error(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, errs.ErrRepUniversityIDRequired):
 			response.Error(w, http.StatusBadRequest, err.Error())
-		case errors.Is(err, errs.ErrRepOutOfScope):
+		case errors.Is(err, errs.ErrRepOutOfScope), errors.Is(err, errs.ErrRepFieldNotEditable):
 			response.Error(w, http.StatusForbidden, err.Error())
 		default:
 			response.Error(w, http.StatusInternalServerError, "something went wrong")
@@ -285,7 +298,7 @@ func (h *CollegeHandler) Update(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, errs.ErrNotFound):
 			response.Error(w, http.StatusNotFound, "college not found")
-		case errors.Is(err, errs.ErrRepCannotChangeNameOrSlug):
+		case errors.Is(err, errs.ErrRepCannotChangeNameOrSlug), errors.Is(err, errs.ErrRepFieldNotEditable):
 			response.Error(w, http.StatusForbidden, err.Error())
 		case errors.Is(err, errs.ErrCollegeSlugTaken):
 			response.Error(w, http.StatusConflict, err.Error())

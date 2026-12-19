@@ -275,7 +275,10 @@ type ScholarshipResponse struct {
 
 	// --- Page fields (2026-12-03 spec) ---
 
-	Overview         string   `json:"overview"`
+	Overview string `json:"overview"`
+	// OverviewHTML is the overview sanitized, plain text upgraded to
+	// paragraphs. Render this one.
+	OverviewHTML     string   `json:"overview_html"`
 	CoverImage       string   `json:"cover_image"`
 	CoverImageAlt    string   `json:"cover_image_alt"`
 	OgImage          string   `json:"og_image"`

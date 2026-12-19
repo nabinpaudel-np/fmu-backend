@@ -9,6 +9,7 @@ import (
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
+	"fmu-backend/internal/richtext"
 )
 
 type ScholarshipService interface {
@@ -43,6 +44,11 @@ func (s *scholarshipService) Create(ctx context.Context, req *CreateScholarshipR
 			return nil, err
 		}
 	}
+
+	// Rich text editor output is sanitized on the server (overview and FAQ
+	// answers).
+	req.Overview = richtext.Sanitize(req.Overview)
+	req.Faqs = sanitizeFAQs(req.Faqs)
 
 	// Store the derived funding type when the admin doesn't pick one, so the
 	// list filter (which reads the column) sees the same value as the page.
@@ -99,6 +105,12 @@ func (s *scholarshipService) Update(ctx context.Context, id string, req *UpdateS
 		if fe := validatePageState(mergePageState(current, req)); len(fe) > 0 {
 			return nil, fe
 		}
+	}
+
+	req.Overview = richtext.SanitizePtr(req.Overview)
+	if req.Faqs != nil {
+		v := sanitizeFAQs(*req.Faqs)
+		req.Faqs = &v
 	}
 
 	row, err := s.repo.Patch(ctx, id, req)
@@ -454,4 +466,19 @@ func (s *scholarshipService) BulkUpload(ctx context.Context, rows []ParsedSchola
 	}
 	res.Created = created
 	return res, nil
+}
+
+// sanitizeFAQs cleans FAQ answers with the FAQ toolbar allow-list.
+func sanitizeFAQs(in []FAQ) []FAQ {
+	if in == nil {
+		return nil
+	}
+	out := make([]FAQ, 0, len(in))
+	for _, f := range in {
+		f.Answer = richtext.SanitizeInline(f.Answer)
+		if f.Answer != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }

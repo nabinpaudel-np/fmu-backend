@@ -1,6 +1,7 @@
 package nlsearch
 
 import (
+	"fmu-backend/internal/taxonomy"
 	"slices"
 	"strings"
 )
@@ -164,26 +165,9 @@ func (e *Entity) FieldNames() []string {
 // Closed vocabularies. These mirror the seeded lookup data; keep them in sync
 // with the *_seed_*.up.sql migrations and with internal/university/filters.go.
 
-var degreeLevelNames = []string{
-	"Certificate",
-	"Associate",
-	"Bachelor's",
-	"Master's",
-	"Doctorate",
-}
+var degreeLevelNames = taxonomy.DegreeLevelNames()
 
-var majorNames = []string{
-	"Computer Science",
-	"Business",
-	"Engineering",
-	"Medicine",
-	"Biology",
-	"Psychology",
-	"Economics",
-	"Art & Design",
-	"Law",
-	"Nursing",
-}
+var majorNames = taxonomy.SubjectNames()
 
 var studyFormatNames = []string{
 	"100% In-Person",

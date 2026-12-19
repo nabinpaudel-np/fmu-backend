@@ -1,6 +1,7 @@
 package scholarship
 
 import (
+	"fmu-backend/internal/taxonomy"
 	"net/url"
 	"strconv"
 	"strings"
@@ -275,18 +276,7 @@ var demographicSlugToName = map[string]string{
 	"international":    "International Students",
 }
 
-var majorSlugToName = map[string]string{
-	"computer-science": "Computer Science",
-	"business":         "Business",
-	"engineering":      "Engineering",
-	"medicine":         "Medicine",
-	"biology":          "Biology",
-	"psychology":       "Psychology",
-	"economics":        "Economics",
-	"art-design":       "Art & Design",
-	"law":              "Law",
-	"nursing":          "Nursing",
-}
+var majorSlugToName = taxonomy.SubjectSlugToName()
 
 var providerTypeSlugToName = map[string]string{
 	"government":        "Government",
