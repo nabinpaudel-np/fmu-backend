@@ -1,6 +1,10 @@
 package college
 
-import "time"
+import (
+	"time"
+
+	"fmu-backend/internal/profilefields"
+)
 
 type CreateCollegeRequest struct {
 	Name         string `json:"name"          validate:"required,max=255"`
@@ -48,6 +52,9 @@ type CreateCollegeRequest struct {
 	// (every field is then required). "draft" loosens validation to just
 	// `name` + `slug` so the row can be saved and finished later.
 	Status string `json:"status" validate:"omitempty,oneof=draft published" example:"published"`
+
+	profilefields.Fields
+	profilefields.CollegeFields
 }
 
 type CreateCollegeResponse struct {
@@ -83,6 +90,11 @@ type CreateCollegeResponse struct {
 	PublishedAt     *time.Time `json:"published_at" swaggertype:"string" example:"2026-07-30T12:00:00Z"`
 	CreatedAt       string   `json:"created_at"`
 	UpdatedAt       string   `json:"updated_at"`
+
+	// Profile fields from the 2026-12-20 spec. Filled on create, update,
+	// publish and get-by-id.
+	*profilefields.View
+	*profilefields.CollegeView
 }
 
 type UpdateCollegeRequest struct {
@@ -124,6 +136,12 @@ type UpdateCollegeRequest struct {
 	DegreeLevelIDs *[]string `json:"degree_level_ids"  validate:"omitempty,dive,uuid"`
 	MajorIDs       *[]string `json:"major_ids"        validate:"omitempty,dive,uuid"`
 	StudyFormatIDs *[]string `json:"study_format_ids" validate:"omitempty,dive,uuid"`
+
+	profilefields.Fields
+	profilefields.CollegeFields
+
+	// SuppliedBy is set by the service from the caller's role.
+	SuppliedBy string `json:"-"`
 }
 
 type CollegeListItem struct {

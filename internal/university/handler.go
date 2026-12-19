@@ -146,6 +146,10 @@ func (h *UniversityHandler) Create(w http.ResponseWriter, r *http.Request) {
 			response.ValidationError(w, http.StatusBadRequest, validationErrors)
 			return
 		}
+	} else if err := validator.Validate.Struct(req.Fields); err != nil {
+		// Drafts still get the structured profile fields checked.
+		response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
+		return
 	}
 
 	res, err := h.universityService.Create(r.Context(), &req)
@@ -323,7 +327,7 @@ func (h *UniversityHandler) Patch(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.universityService.Patch(r.Context(), id, &req)
 	if err != nil {
-		if errors.Is(err, errs.ErrRepCannotChangeNameOrSlug) {
+		if errors.Is(err, errs.ErrRepCannotChangeNameOrSlug) || errors.Is(err, errs.ErrRepFieldNotEditable) {
 			response.Error(w, http.StatusForbidden, err.Error())
 			return
 		}

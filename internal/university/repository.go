@@ -15,6 +15,7 @@ import (
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
+	"fmu-backend/internal/profilefields"
 )
 
 type lookupIDs struct {
@@ -27,10 +28,11 @@ type lookupIDs struct {
 }
 
 type UniversityRepository interface {
-	Create(ctx context.Context, params sqlc.CreateUniversityParams, ids lookupIDs) (sqlc.University, error)
+	Create(ctx context.Context, params sqlc.CreateUniversityParams, ids lookupIDs, extra []profilefields.Set) (sqlc.University, error)
 	Patch(ctx context.Context, id string, req *PatchUniversityRequest) (sqlc.University, error)
 	Get(ctx context.Context, q pagination.Query, f Filters) ([]sqlc.University, int64, error)
 	GetByID(ctx context.Context, id string) (sqlc.University, error)
+	Profile(ctx context.Context, id string) (*profilefields.View, error)
 	Search(ctx context.Context, q string) ([]sqlc.SearchUniversitiesRow, error)
 	RepresentedIDs(ctx context.Context, ids []string) (map[string]struct{}, error)
 	Stats(ctx context.Context) (*UniversityStats, error)
@@ -102,7 +104,7 @@ func (r *universityRepository) RepresentedIDs(ctx context.Context, ids []string)
 	return set, nil
 }
 
-func (r *universityRepository) Create(ctx context.Context, params sqlc.CreateUniversityParams, ids lookupIDs) (sqlc.University, error) {
+func (r *universityRepository) Create(ctx context.Context, params sqlc.CreateUniversityParams, ids lookupIDs, extra []profilefields.Set) (sqlc.University, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return sqlc.University{}, err
@@ -129,6 +131,10 @@ func (r *universityRepository) Create(ctx context.Context, params sqlc.CreateUni
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return sqlc.University{}, fmt.Errorf("%w (slug=%s)", errs.ErrUniversitySlugTaken, params.Slug)
 		}
+		return sqlc.University{}, err
+	}
+
+	if err = profilefields.Apply(ctx, tx, "universities", row.ID, extra); err != nil {
 		return sqlc.University{}, err
 	}
 
@@ -308,14 +314,17 @@ func buildUniversitiesWhere(f Filters) (string, []any) {
 		orClauses = append(orClauses, fmt.Sprintf("u.country = ANY($%d::text[])", len(args)))
 	}
 
-	// Programs — filter to universities whose degree_levels overlap with the
-	// given programs' degree_ids. The inner subquery hits the programs PK
-	// index so the planner resolves it cheaply; outer join hits the
-	// university_degree_levels PK on (university_id, degree_level_id).
+	// Programs — a university matches when it has a published institution
+	// program linked to one of the catalog programs. Universities that have
+	// no institution programs yet fall back to the old rule (their degree
+	// levels overlap with the programs' degree levels) until their Programs
+	// table is filled in.
 	if len(f.Programs) > 0 {
 		args = append(args, f.Programs)
 		orClauses = append(orClauses, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM university_degree_levels udl WHERE udl.university_id = u.id AND udl.degree_level_id IN (SELECT degree_id FROM programs WHERE id = ANY($%d::uuid[])))",
+			"(EXISTS (SELECT 1 FROM institution_programs ip WHERE ip.university_id = u.id AND ip.status = 'published' AND ip.catalog_program_id = ANY($%[1]d::uuid[]))"+
+				" OR (NOT EXISTS (SELECT 1 FROM institution_programs ip2 WHERE ip2.university_id = u.id AND ip2.status = 'published')"+
+				" AND EXISTS (SELECT 1 FROM university_degree_levels udl WHERE udl.university_id = u.id AND udl.degree_level_id IN (SELECT degree_id FROM programs WHERE id = ANY($%[1]d::uuid[])))))",
 			len(args),
 		))
 	}
@@ -403,6 +412,11 @@ func sortedSupportServiceNames(m map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// Profile loads the profile fields added for the 2026-12-20 spec.
+func (r *universityRepository) Profile(ctx context.Context, id string) (*profilefields.View, error) {
+	return profilefields.Load(ctx, r.pool, "universities", id)
 }
 
 func (r *universityRepository) GetByID(ctx context.Context, id string) (sqlc.University, error) {
@@ -602,6 +616,9 @@ func (r *universityRepository) Patch(ctx context.Context, id string, req *PatchU
 	}
 	if req.SeoDescription != nil {
 		addSet("seo_description", *req.SeoDescription)
+	}
+	for _, x := range req.Fields.Sets(req.SuppliedBy) {
+		addSet(x.Col, x.Val)
 	}
 
 	sets = append(sets, "updated_at = now()")

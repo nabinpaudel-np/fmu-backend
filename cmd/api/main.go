@@ -24,6 +24,7 @@ import (
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/favorites"
 	"fmu-backend/internal/health"
+	"fmu-backend/internal/institutionprogram"
 	"fmu-backend/internal/mail"
 	"fmu-backend/internal/nlsearch"
 	"fmu-backend/internal/oauth"
@@ -32,6 +33,7 @@ import (
 	"fmu-backend/internal/scholarship"
 	"fmu-backend/internal/studentprofile"
 	"fmu-backend/internal/supabase"
+	"fmu-backend/internal/taxonomy"
 	"fmu-backend/internal/token"
 	"fmu-backend/internal/university"
 	"fmu-backend/internal/uploads"
@@ -85,6 +87,9 @@ func main() {
 	programsRepo := programs.NewProgramRepository(queries, pool)
 	programsSvc := programs.NewProgramService(programsRepo)
 	programsHandler := programs.NewProgramHandler(programsSvc)
+
+	institutionProgramSvc := institutionprogram.NewService(institutionprogram.NewRepository(pool))
+	institutionProgramHandler := institutionprogram.NewHandler(institutionProgramSvc)
 
 	universityRepo := university.NewUniversityRepository(queries, pool)
 	universitySvc := university.NewUniversityService(universityRepo)
@@ -245,7 +250,9 @@ func main() {
 	claim.RegisterRoutes(r, claimHandler, authMW, adminMW, optionalAuthMW)
 	adminuser.RegisterRoutes(r, adminUserHandler, authMW, adminMW)
 	counselling.RegisterRoutes(r, counsellingHandler, authMW, adminMW, adminOrRepMW)
-	programs.RegisterRoutes(r, programsHandler, authMW, adminMW)
+	programs.RegisterRoutes(r, programsHandler, authMW, adminMW, optionalAuthMW)
+	institutionprogram.RegisterRoutes(r, institutionProgramHandler, authMW, adminMW, optionalAuthMW)
+	taxonomy.RegisterRoutes(r, taxonomy.NewHandler(pool))
 	scholarship.RegisterRoutes(r, scholarshipHandler, authMW, adminMW, optionalAuthMW)
 	passwordreset.RegisterRoutes(r, resetHandler)
 	nlsearch.RegisterRoutes(r, nlHandler, optionalAuthMW, nlLimiter)

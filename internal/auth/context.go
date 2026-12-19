@@ -34,3 +34,9 @@ func OptionalUserID(ctx context.Context) (string, bool) {
 	}
 	return c.UserID, true
 }
+
+// IsAdmin reports whether the request carries admin claims.
+func IsAdmin(ctx context.Context) bool {
+	c, err := ClaimsFromContext(ctx)
+	return err == nil && c.Role == RoleAdmin
+}

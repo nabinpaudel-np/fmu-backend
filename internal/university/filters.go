@@ -1,6 +1,7 @@
 package university
 
 import (
+	"fmu-backend/internal/taxonomy"
 	"net/url"
 	"strconv"
 	"strings"
@@ -126,9 +127,9 @@ func ParseFilters(q url.Values) Filters {
 	hasSupport("has_greek_life", "Greek Life")
 	hasSupport("has_rotc", "ROTC")
 	hasSupport("has_veteran", "Veteran Services")
-	hasSupport("has_disability", "Disability Services")
-	hasSupport("has_lgbtq", "LGBTQ+ Support")
-	hasSupport("has_intl", "International Student Center")
+	hasSupport("has_disability", "Disability support")
+	hasSupport("has_lgbtq", "LGBTQ+ support")
+	hasSupport("has_intl", "International student office")
 
 	return f
 }
@@ -243,26 +244,9 @@ func normalizeStatus(s string) string {
 // Slug → DB-name maps. Keep these in sync with
 // internal/db/migrations/20260619000002_seed_university_lookup_data.up.sql.
 
-var degreeLevelSlugToName = map[string]string{
-	"certificate": "Certificate",
-	"associate":   "Associate",
-	"bachelors":   "Bachelor's",
-	"masters":     "Master's",
-	"doctorate":   "Doctorate",
-}
+var degreeLevelSlugToName = taxonomy.DegreeLevelSlugToName()
 
-var majorSlugToName = map[string]string{
-	"computer-science": "Computer Science",
-	"business":         "Business",
-	"engineering":      "Engineering",
-	"medicine":         "Medicine",
-	"biology":          "Biology",
-	"psychology":       "Psychology",
-	"economics":        "Economics",
-	"art-design":       "Art & Design",
-	"law":              "Law",
-	"nursing":          "Nursing",
-}
+var majorSlugToName = taxonomy.SubjectSlugToName()
 
 var studyFormatSlugToName = map[string]string{
 	"in-person": "100% In-Person",

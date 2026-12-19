@@ -87,6 +87,11 @@ type CollegeStudyFormat struct {
 	StudyFormatID string
 }
 
+type CollegeSupportService struct {
+	CollegeID        string
+	SupportServiceID string
+}
+
 type CounsellingInquiry struct {
 	ID                  string
 	TargetType          *string
@@ -126,6 +131,67 @@ type EducationLevel struct {
 	Name string
 }
 
+type FieldOfStudyBroad struct {
+	Code string
+	Name string
+}
+
+type InstitutionProgram struct {
+	ID                     string
+	UniversityID           pgtype.UUID
+	CollegeID              pgtype.UUID
+	CatalogProgramID       pgtype.UUID
+	ParentProgramID        pgtype.UUID
+	OfficialName           string
+	Slug                   string
+	Credential             *string
+	AwardingBody           *string
+	AwardingUniversityID   pgtype.UUID
+	DegreeLevelID          pgtype.UUID
+	FieldOfStudyID         pgtype.UUID
+	DurationValue          pgtype.Numeric
+	DurationUnit           *string
+	PartTimeDurationValue  pgtype.Numeric
+	PartTimeDurationUnit   *string
+	StudyModes             []string
+	Formats                []string
+	Campuses               []string
+	Languages              []string
+	Specialisations        []string
+	Intakes                []byte
+	ApplicationStatus      *string
+	Fees                   []byte
+	SeatsPerIntake         *int32
+	AcademicRequirements   *string
+	EnglishTests           []byte
+	OtherTests             []byte
+	PortfolioRequired      bool
+	InterviewRequired      bool
+	WorkExperienceRequired bool
+	RequirementsNote       *string
+	Accreditations         []byte
+	Description            *string
+	StudyContent           *string
+	CareerTags             []string
+	OfficialUrl            *string
+	ApplyUrl               *string
+	Faqs                   []byte
+	Sources                []byte
+	LastVerifiedOn         pgtype.Date
+	SuppliedBy             *string
+	SeoTitle               *string
+	SeoDescription         *string
+	Noindex                bool
+	Status                 string
+	ReviewNote             *string
+	SubmittedBy            pgtype.UUID
+	ReviewedBy             pgtype.UUID
+	ReviewedAt             pgtype.Timestamptz
+	PublishedAt            pgtype.Timestamptz
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
 type Major struct {
 	ID   string
 	Name string
@@ -141,14 +207,44 @@ type PasswordResetToken struct {
 }
 
 type Program struct {
-	ID            string
-	Title         string
-	Description   string
-	DegreeID      string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	Excerpt       *string
-	CareerOptions *string
+	ID                   string
+	Title                string
+	Description          string
+	DegreeID             string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Excerpt              *string
+	CareerOptions        *string
+	Slug                 string
+	CatalogType          string
+	FieldOfStudyID       pgtype.UUID
+	AlsoKnownAs          []string
+	CareerTags           []string
+	TypicalDurationNote  *string
+	NamedDegreeCountries []string
+	CurriculumBody       *string
+	CurriculumBodyUrl    *string
+	CoverImage           *string
+	CoverImageAlt        *string
+	OgImage              *string
+	SeoTitle             *string
+	SeoDescription       *string
+	Noindex              bool
+	Status               string
+	Faqs                 []byte
+	Sources              []byte
+	LastVerifiedOn       pgtype.Date
+}
+
+type ProgramRelatedProgram struct {
+	ProgramID        string
+	RelatedProgramID string
+}
+
+type ProgramSlugRedirect struct {
+	OldSlug   string
+	ProgramID string
+	CreatedAt time.Time
 }
 
 type RefreshToken struct {

@@ -13,6 +13,8 @@ import (
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
+	"fmu-backend/internal/profilefields"
+	"fmu-backend/internal/richtext"
 )
 
 type CollegeService interface {
@@ -60,17 +62,130 @@ func (s *collegeService) Create(ctx context.Context, req *CreateCollegeRequest) 
 			return nil, err
 		}
 	}
+	if claims, err := auth.ClaimsFromContext(ctx); err == nil && claims.Role == auth.RoleRepresentative {
+		if bad := repFMUOnly(&req.Fields, &req.CollegeFields, req.IsFeatured || req.IsPopular); len(bad) > 0 {
+			return nil, &RepFieldsError{Fields: bad}
+		}
+	}
+	req.Overview = richtext.Sanitize(req.Overview)
+	req.Fields.Normalize()
+	if req.InstitutionCategory == nil || *req.InstitutionCategory == "" {
+		category := "college"
+		req.InstitutionCategory = &category
+	}
+	if req.Status != "draft" {
+		if missing := requiredForCollegePublish(collegePublishInput{
+			Name: req.Name, Slug: req.Slug, Excerpt: req.Excerpt, Overview: req.Overview,
+			Country: req.Country, City: req.City,
+			HasParent: req.UniversityID != "", Relationship: deref(req.RelationshipToUniversity),
+			Sources: lenOf(req.Sources), LastVerified: deref(req.LastVerifiedOn),
+		}); len(missing) > 0 {
+			return nil, &errs.PublishValidationError{Fields: missing}
+		}
+	}
 
+	var supportIDs []string
+	if req.SupportServiceIDs != nil {
+		supportIDs = *req.SupportServiceIDs
+	}
 	row, err := s.repo.Create(ctx, toCreateCollegeParams(req), lookupIDs{
 		DegreeLevelIDs: req.DegreeLevelIDs,
 		MajorIDs:       req.MajorIDs,
 		StudyFormatIDs: req.StudyFormatIDs,
-	})
+	}, append(req.Fields.Sets(suppliedBy(ctx)), req.CollegeFields.Sets()...), supportIDs)
 	if err != nil {
 		log.Default().Printf("failed to create college: %v", err)
 		return nil, err
 	}
-	return toCreateCollegeResponse(row), nil
+	return s.withProfile(ctx, toCreateCollegeResponse(row), true)
+}
+
+// withProfile loads the profile fields into a response. editor keeps the
+// fields only editors see.
+func (s *collegeService) withProfile(ctx context.Context, res *CreateCollegeResponse, editor bool) (*CreateCollegeResponse, error) {
+	view, cview, err := s.repo.Profile(ctx, res.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !editor {
+		view.Public()
+	}
+	res.View, res.CollegeView = view, cview
+	return res, nil
+}
+
+// isEditor: admins, and the representative of this college.
+func isEditor(ctx context.Context, id string) bool {
+	c, err := auth.ClaimsFromContext(ctx)
+	if err != nil {
+		return false
+	}
+	return c.Role == auth.RoleAdmin || (c.Role == auth.RoleRepresentative && c.RepresentativeCollegeID == id)
+}
+
+func suppliedBy(ctx context.Context) string {
+	if c, err := auth.ClaimsFromContext(ctx); err == nil && c.Role == auth.RoleRepresentative {
+		return "institution_representative"
+	}
+	return "fmu_research"
+}
+
+func lenOf[T any](p *[]T) int {
+	if p == nil {
+		return 0
+	}
+	return len(*p)
+}
+
+func repFMUOnly(f *profilefields.Fields, c *profilefields.CollegeFields, featured bool) []string {
+	bad := append(f.FMUOnly(), c.FMUOnly()...)
+	if featured {
+		bad = append(bad, "is_featured / is_popular")
+	}
+	return bad
+}
+
+// RepFieldsError: a representative sent FMU-only fields.
+type RepFieldsError struct {
+	Fields []string
+}
+
+func (e *RepFieldsError) Error() string {
+	return errs.ErrRepFieldNotEditable.Error() + ": " + strings.Join(e.Fields, ", ")
+}
+
+func (e *RepFieldsError) Unwrap() error { return errs.ErrRepFieldNotEditable }
+
+type collegePublishInput struct {
+	Name, Slug, Excerpt, Overview, Country, City string
+	HasParent                                    bool
+	Relationship, LastVerified                   string
+	Sources                                      int
+}
+
+// requiredForCollegePublish (2026-12-20): the parent university is now
+// optional, but a college with one must say how it relates to it.
+func requiredForCollegePublish(p collegePublishInput) []string {
+	var missing []string
+	check := func(field, v string) {
+		if strings.TrimSpace(v) == "" {
+			missing = append(missing, field)
+		}
+	}
+	check("name", p.Name)
+	check("slug", p.Slug)
+	check("excerpt", p.Excerpt)
+	check("overview", p.Overview)
+	check("country", p.Country)
+	check("city", p.City)
+	if p.HasParent {
+		check("relationship_to_university", p.Relationship)
+	}
+	if p.Sources == 0 {
+		missing = append(missing, "sources")
+	}
+	check("last_verified_on", p.LastVerified)
+	return missing
 }
 
 func validateDraftCollege(req *CreateCollegeRequest) error {
@@ -100,7 +215,11 @@ func (s *collegeService) Publish(ctx context.Context, id string) (*CreateCollege
 		log.Default().Printf("get college %s for publish: %v", id, err)
 		return nil, err
 	}
-	if missing := requiredFieldsForCollegePublish(row); len(missing) > 0 {
+	view, cview, err := s.repo.Profile(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if missing := requiredFieldsForCollegePublish(row, view, cview); len(missing) > 0 {
 		return nil, &errs.PublishValidationError{Fields: missing}
 	}
 	published, err := s.repo.Publish(ctx, id)
@@ -111,28 +230,20 @@ func (s *collegeService) Publish(ctx context.Context, id string) (*CreateCollege
 		log.Default().Printf("publish college %s: %v", id, err)
 		return nil, err
 	}
-	return toCreateCollegeResponse(published), nil
+	return s.withProfile(ctx, toCreateCollegeResponse(published), true)
 }
 
 // requiredFieldsForCollegePublish mirrors the `validate:"required"` tags on
 // CreateCollegeRequest. Publish requires the row to be presentable to the
 // public, so university_id + overview (the two DTO-required fields besides
 // name/slug) must be filled.
-func requiredFieldsForCollegePublish(c sqlc.College) []string {
-	var missing []string
-	if c.Name == "" {
-		missing = append(missing, "name")
-	}
-	if c.Slug == "" {
-		missing = append(missing, "slug")
-	}
-	if !c.UniversityID.Valid {
-		missing = append(missing, "university_id")
-	}
-	if c.Overview == "" {
-		missing = append(missing, "overview")
-	}
-	return missing
+func requiredFieldsForCollegePublish(c sqlc.College, v *profilefields.View, cv *profilefields.CollegeView) []string {
+	return requiredForCollegePublish(collegePublishInput{
+		Name: c.Name, Slug: c.Slug, Excerpt: deref(c.Excerpt), Overview: c.Overview,
+		Country: deref(c.Country), City: deref(c.City),
+		HasParent: c.UniversityID.Valid, Relationship: cv.RelationshipToUniversity,
+		Sources: len(v.Sources), LastVerified: deref(v.LastVerifiedOn),
+	})
 }
 
 func (s *collegeService) List(ctx context.Context, q pagination.Query, f Filters) ([]CollegeListItem, int64, error) {
@@ -175,7 +286,11 @@ func (s *collegeService) GetByID(ctx context.Context, id string) (*CollegeDetail
 		return nil, err
 	}
 
-	return toCollegeDetailResponse(row, degreeLevels, majors, studyFormats), nil
+	res := toCollegeDetailResponse(row, degreeLevels, majors, studyFormats)
+	if _, err := s.withProfile(ctx, &res.CreateCollegeResponse, isEditor(ctx, id)); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func (s *collegeService) Update(ctx context.Context, id string, req *UpdateCollegeRequest) (*CreateCollegeResponse, error) {
@@ -183,7 +298,13 @@ func (s *collegeService) Update(ctx context.Context, id string, req *UpdateColle
 		if req.Name != nil || req.Slug != nil {
 			return nil, errs.ErrRepCannotChangeNameOrSlug
 		}
+		if bad := repFMUOnly(&req.Fields, &req.CollegeFields, req.IsFeatured != nil || req.IsPopular != nil); len(bad) > 0 {
+			return nil, &RepFieldsError{Fields: bad}
+		}
 	}
+	req.Overview = richtext.SanitizePtr(req.Overview)
+	req.Fields.Normalize()
+	req.SuppliedBy = suppliedBy(ctx)
 
 	row, err := s.repo.Update(ctx, id, req)
 	if err != nil {
@@ -196,7 +317,7 @@ func (s *collegeService) Update(ctx context.Context, id string, req *UpdateColle
 		log.Default().Printf("failed to update college %s: %v", id, err)
 		return nil, err
 	}
-	return toCreateCollegeResponse(row), nil
+	return s.withProfile(ctx, toCreateCollegeResponse(row), true)
 }
 
 func (s *collegeService) ListByUniversity(ctx context.Context, universityID string, q pagination.Query) ([]CollegeListItem, int64, error) {

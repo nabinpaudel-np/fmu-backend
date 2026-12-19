@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"fmu-backend/internal/db/sqlc"
+	"fmu-backend/internal/richtext"
 )
 
 func toCreateScholarshipParams(req *CreateScholarshipRequest) sqlc.CreateScholarshipParams {
@@ -172,6 +173,7 @@ func applyPageFields(r *ScholarshipResponse, s sqlc.Scholarship, now time.Time) 
 	}
 
 	r.Overview = derefString(s.Overview)
+	r.OverviewHTML = richtext.Sanitize(r.Overview)
 	r.CoverImage = derefString(s.CoverImage)
 	r.CoverImageAlt = derefString(s.CoverImageAlt)
 	r.OgImage = derefString(s.OgImage)

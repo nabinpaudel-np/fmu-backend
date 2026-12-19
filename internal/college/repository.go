@@ -15,6 +15,7 @@ import (
 	"fmu-backend/internal/db/sqlc"
 	"fmu-backend/internal/errs"
 	"fmu-backend/internal/pagination"
+	"fmu-backend/internal/profilefields"
 )
 
 type lookupIDs struct {
@@ -24,7 +25,8 @@ type lookupIDs struct {
 }
 
 type CollegeRepository interface {
-	Create(ctx context.Context, params sqlc.CreateCollegeParams, ids lookupIDs) (sqlc.College, error)
+	Create(ctx context.Context, params sqlc.CreateCollegeParams, ids lookupIDs, extra []profilefields.Set, supportServiceIDs []string) (sqlc.College, error)
+	Profile(ctx context.Context, id string) (*profilefields.View, *profilefields.CollegeView, error)
 	Update(ctx context.Context, id string, req *UpdateCollegeRequest) (sqlc.College, error)
 	List(ctx context.Context, q pagination.Query, f Filters) ([]sqlc.College, int64, error)
 	GetByID(ctx context.Context, id string) (sqlc.College, error)
@@ -68,7 +70,40 @@ func NewCollegeRepository(queries *sqlc.Queries, pool *pgxpool.Pool) CollegeRepo
 	}
 }
 
-func (r *collegeRepository) Create(ctx context.Context, params sqlc.CreateCollegeParams, ids lookupIDs) (sqlc.College, error) {
+// Profile loads the profile fields added for the 2026-12-20 spec.
+func (r *collegeRepository) Profile(ctx context.Context, id string) (*profilefields.View, *profilefields.CollegeView, error) {
+	v, err := profilefields.Load(ctx, r.pool, "colleges", id)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := profilefields.LoadCollege(ctx, r.pool, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, c, nil
+}
+
+// replaceSupportServices swaps a college's support services.
+func replaceSupportServices(ctx context.Context, tx pgx.Tx, collegeID string, ids []string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM college_support_services WHERE college_id = $1`, collegeID); err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO college_support_services (college_id, support_service_id)
+		SELECT $1, s.id FROM support_services s WHERE s.id = ANY($2::uuid[])
+		ON CONFLICT DO NOTHING`, collegeID, ids)
+	if err != nil {
+		return err
+	}
+	if int(tag.RowsAffected()) != len(ids) {
+		return &errs.InvalidReferencesError{References: map[string][]string{"support_services": ids}}
+	}
+	return nil
+}
+
+func (r *collegeRepository) Create(ctx context.Context, params sqlc.CreateCollegeParams, ids lookupIDs, extra []profilefields.Set, supportServiceIDs []string) (sqlc.College, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return sqlc.College{}, err
@@ -97,6 +132,15 @@ func (r *collegeRepository) Create(ctx context.Context, params sqlc.CreateColleg
 			return sqlc.College{}, fmt.Errorf("%w (university_id=%s)", errs.ErrCollegeUniversityNotFound, fromPgUUID(params.UniversityID))
 		}
 		return sqlc.College{}, err
+	}
+
+	if err = profilefields.Apply(ctx, tx, "colleges", row.ID, extra); err != nil {
+		return sqlc.College{}, err
+	}
+	if len(supportServiceIDs) > 0 {
+		if err = replaceSupportServices(ctx, tx, row.ID, supportServiceIDs); err != nil {
+			return sqlc.College{}, err
+		}
 	}
 
 	if len(ids.DegreeLevelIDs) > 0 {
@@ -362,6 +406,17 @@ func (r *collegeRepository) Update(ctx context.Context, id string, req *UpdateCo
 	}
 	if req.UniversityID != nil {
 		addSet("university_id", toPgUUID(*req.UniversityID))
+	}
+	for _, x := range req.Fields.Sets(req.SuppliedBy) {
+		addSet(x.Col, x.Val)
+	}
+	for _, x := range req.CollegeFields.Sets() {
+		addSet(x.Col, x.Val)
+	}
+	if req.SupportServiceIDs != nil {
+		if err = replaceSupportServices(ctx, tx, id, *req.SupportServiceIDs); err != nil {
+			return sqlc.College{}, err
+		}
 	}
 
 	var row sqlc.College

@@ -7,51 +7,119 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countPrograms = `-- name: CountPrograms :one
-SELECT COUNT(*) FROM programs
+const countExistingProgramIDs = `-- name: CountExistingProgramIDs :one
+SELECT COUNT(*) FROM programs WHERE id = ANY($1::uuid[])
 `
 
-func (q *Queries) CountPrograms(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countPrograms)
+func (q *Queries) CountExistingProgramIDs(ctx context.Context, ids []string) (int64, error) {
+	row := q.db.QueryRow(ctx, countExistingProgramIDs, ids)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const countProgramsByDegree = `-- name: CountProgramsByDegree :one
-SELECT COUNT(*) FROM programs WHERE degree_id = $1
+const countPrograms = `-- name: CountPrograms :one
+SELECT COUNT(*) FROM programs
+WHERE ($1::uuid IS NULL OR degree_id = $1::uuid)
+  AND ($2::text IS NULL OR status = $2::text)
+  AND ($3::uuid IS NULL OR field_of_study_id = $3::uuid)
+  AND ($4::text IS NULL OR catalog_type = $4::text)
 `
 
-func (q *Queries) CountProgramsByDegree(ctx context.Context, degreeID string) (int64, error) {
-	row := q.db.QueryRow(ctx, countProgramsByDegree, degreeID)
+type CountProgramsParams struct {
+	DegreeID       pgtype.UUID
+	Status         *string
+	FieldOfStudyID pgtype.UUID
+	CatalogType    *string
+}
+
+func (q *Queries) CountPrograms(ctx context.Context, arg CountProgramsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPrograms,
+		arg.DegreeID,
+		arg.Status,
+		arg.FieldOfStudyID,
+		arg.CatalogType,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const createProgram = `-- name: CreateProgram :one
-INSERT INTO programs (title, description, excerpt, career_options, degree_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, title, description, degree_id, created_at, updated_at, excerpt, career_options
+INSERT INTO programs (
+    title, slug, description, excerpt, career_options, degree_id,
+    catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note,
+    named_degree_countries, curriculum_body, curriculum_body_url,
+    cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex,
+    status, faqs, sources, last_verified_on
+)
+VALUES (
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11,
+    $12, $13, $14,
+    $15, $16, $17, $18, $19, $20,
+    $21, $22, $23, $24
+)
+RETURNING id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on
 `
 
 type CreateProgramParams struct {
-	Title         string
-	Description   string
-	Excerpt       *string
-	CareerOptions *string
-	DegreeID      string
+	Title                string
+	Slug                 string
+	Description          string
+	Excerpt              *string
+	CareerOptions        *string
+	DegreeID             string
+	CatalogType          string
+	FieldOfStudyID       pgtype.UUID
+	AlsoKnownAs          []string
+	CareerTags           []string
+	TypicalDurationNote  *string
+	NamedDegreeCountries []string
+	CurriculumBody       *string
+	CurriculumBodyUrl    *string
+	CoverImage           *string
+	CoverImageAlt        *string
+	OgImage              *string
+	SeoTitle             *string
+	SeoDescription       *string
+	Noindex              bool
+	Status               string
+	Faqs                 []byte
+	Sources              []byte
+	LastVerifiedOn       pgtype.Date
 }
 
 func (q *Queries) CreateProgram(ctx context.Context, arg CreateProgramParams) (Program, error) {
 	row := q.db.QueryRow(ctx, createProgram,
 		arg.Title,
+		arg.Slug,
 		arg.Description,
 		arg.Excerpt,
 		arg.CareerOptions,
 		arg.DegreeID,
+		arg.CatalogType,
+		arg.FieldOfStudyID,
+		arg.AlsoKnownAs,
+		arg.CareerTags,
+		arg.TypicalDurationNote,
+		arg.NamedDegreeCountries,
+		arg.CurriculumBody,
+		arg.CurriculumBodyUrl,
+		arg.CoverImage,
+		arg.CoverImageAlt,
+		arg.OgImage,
+		arg.SeoTitle,
+		arg.SeoDescription,
+		arg.Noindex,
+		arg.Status,
+		arg.Faqs,
+		arg.Sources,
+		arg.LastVerifiedOn,
 	)
 	var i Program
 	err := row.Scan(
@@ -63,6 +131,25 @@ func (q *Queries) CreateProgram(ctx context.Context, arg CreateProgramParams) (P
 		&i.UpdatedAt,
 		&i.Excerpt,
 		&i.CareerOptions,
+		&i.Slug,
+		&i.CatalogType,
+		&i.FieldOfStudyID,
+		&i.AlsoKnownAs,
+		&i.CareerTags,
+		&i.TypicalDurationNote,
+		&i.NamedDegreeCountries,
+		&i.CurriculumBody,
+		&i.CurriculumBodyUrl,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.SeoTitle,
+		&i.SeoDescription,
+		&i.Noindex,
+		&i.Status,
+		&i.Faqs,
+		&i.Sources,
+		&i.LastVerifiedOn,
 	)
 	return i, err
 }
@@ -79,10 +166,26 @@ func (q *Queries) DeleteProgram(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteProgramSlugRedirect = `-- name: DeleteProgramSlugRedirect :exec
+DELETE FROM program_slug_redirects WHERE old_slug = $1
+`
+
+func (q *Queries) DeleteProgramSlugRedirect(ctx context.Context, oldSlug string) error {
+	_, err := q.db.Exec(ctx, deleteProgramSlugRedirect, oldSlug)
+	return err
+}
+
+const deleteRelatedPrograms = `-- name: DeleteRelatedPrograms :exec
+DELETE FROM program_related_programs WHERE program_id = $1 OR related_program_id = $1
+`
+
+func (q *Queries) DeleteRelatedPrograms(ctx context.Context, programID string) error {
+	_, err := q.db.Exec(ctx, deleteRelatedPrograms, programID)
+	return err
+}
+
 const getProgramByID = `-- name: GetProgramByID :one
-SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options
-FROM programs
-WHERE id = $1
+SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on FROM programs WHERE id = $1
 `
 
 func (q *Queries) GetProgramByID(ctx context.Context, id string) (Program, error) {
@@ -97,14 +200,113 @@ func (q *Queries) GetProgramByID(ctx context.Context, id string) (Program, error
 		&i.UpdatedAt,
 		&i.Excerpt,
 		&i.CareerOptions,
+		&i.Slug,
+		&i.CatalogType,
+		&i.FieldOfStudyID,
+		&i.AlsoKnownAs,
+		&i.CareerTags,
+		&i.TypicalDurationNote,
+		&i.NamedDegreeCountries,
+		&i.CurriculumBody,
+		&i.CurriculumBodyUrl,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.SeoTitle,
+		&i.SeoDescription,
+		&i.Noindex,
+		&i.Status,
+		&i.Faqs,
+		&i.Sources,
+		&i.LastVerifiedOn,
 	)
 	return i, err
 }
 
+const getProgramBySlug = `-- name: GetProgramBySlug :one
+SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on FROM programs WHERE slug = $1
+`
+
+func (q *Queries) GetProgramBySlug(ctx context.Context, slug string) (Program, error) {
+	row := q.db.QueryRow(ctx, getProgramBySlug, slug)
+	var i Program
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Description,
+		&i.DegreeID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Excerpt,
+		&i.CareerOptions,
+		&i.Slug,
+		&i.CatalogType,
+		&i.FieldOfStudyID,
+		&i.AlsoKnownAs,
+		&i.CareerTags,
+		&i.TypicalDurationNote,
+		&i.NamedDegreeCountries,
+		&i.CurriculumBody,
+		&i.CurriculumBodyUrl,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.SeoTitle,
+		&i.SeoDescription,
+		&i.Noindex,
+		&i.Status,
+		&i.Faqs,
+		&i.Sources,
+		&i.LastVerifiedOn,
+	)
+	return i, err
+}
+
+const getProgramIDByOldSlug = `-- name: GetProgramIDByOldSlug :one
+SELECT program_id FROM program_slug_redirects WHERE old_slug = $1
+`
+
+func (q *Queries) GetProgramIDByOldSlug(ctx context.Context, oldSlug string) (string, error) {
+	row := q.db.QueryRow(ctx, getProgramIDByOldSlug, oldSlug)
+	var program_id string
+	err := row.Scan(&program_id)
+	return program_id, err
+}
+
+const insertProgramSlugRedirect = `-- name: InsertProgramSlugRedirect :exec
+INSERT INTO program_slug_redirects (old_slug, program_id)
+VALUES ($1, $2)
+ON CONFLICT (old_slug) DO UPDATE SET program_id = EXCLUDED.program_id
+`
+
+type InsertProgramSlugRedirectParams struct {
+	OldSlug   string
+	ProgramID string
+}
+
+func (q *Queries) InsertProgramSlugRedirect(ctx context.Context, arg InsertProgramSlugRedirectParams) error {
+	_, err := q.db.Exec(ctx, insertProgramSlugRedirect, arg.OldSlug, arg.ProgramID)
+	return err
+}
+
+const insertRelatedPrograms = `-- name: InsertRelatedPrograms :exec
+INSERT INTO program_related_programs (program_id, related_program_id)
+SELECT $1, unnest($2::uuid[])
+ON CONFLICT DO NOTHING
+`
+
+type InsertRelatedProgramsParams struct {
+	ProgramID  string
+	RelatedIds []string
+}
+
+func (q *Queries) InsertRelatedPrograms(ctx context.Context, arg InsertRelatedProgramsParams) error {
+	_, err := q.db.Exec(ctx, insertRelatedPrograms, arg.ProgramID, arg.RelatedIds)
+	return err
+}
+
 const listAllPrograms = `-- name: ListAllPrograms :many
-SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options
-FROM programs
-ORDER BY title
+SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on FROM programs ORDER BY title
 `
 
 func (q *Queries) ListAllPrograms(ctx context.Context) ([]Program, error) {
@@ -125,6 +327,25 @@ func (q *Queries) ListAllPrograms(ctx context.Context) ([]Program, error) {
 			&i.UpdatedAt,
 			&i.Excerpt,
 			&i.CareerOptions,
+			&i.Slug,
+			&i.CatalogType,
+			&i.FieldOfStudyID,
+			&i.AlsoKnownAs,
+			&i.CareerTags,
+			&i.TypicalDurationNote,
+			&i.NamedDegreeCountries,
+			&i.CurriculumBody,
+			&i.CurriculumBodyUrl,
+			&i.CoverImage,
+			&i.CoverImageAlt,
+			&i.OgImage,
+			&i.SeoTitle,
+			&i.SeoDescription,
+			&i.Noindex,
+			&i.Status,
+			&i.Faqs,
+			&i.Sources,
+			&i.LastVerifiedOn,
 		); err != nil {
 			return nil, err
 		}
@@ -137,19 +358,33 @@ func (q *Queries) ListAllPrograms(ctx context.Context) ([]Program, error) {
 }
 
 const listPrograms = `-- name: ListPrograms :many
-SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options
-FROM programs
+SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on FROM programs
+WHERE ($1::uuid IS NULL OR degree_id = $1::uuid)
+  AND ($2::text IS NULL OR status = $2::text)
+  AND ($3::uuid IS NULL OR field_of_study_id = $3::uuid)
+  AND ($4::text IS NULL OR catalog_type = $4::text)
 ORDER BY title
-LIMIT $1 OFFSET $2
+LIMIT $6 OFFSET $5
 `
 
 type ListProgramsParams struct {
-	Limit  int32
-	Offset int32
+	DegreeID       pgtype.UUID
+	Status         *string
+	FieldOfStudyID pgtype.UUID
+	CatalogType    *string
+	Offset         int32
+	Limit          int32
 }
 
 func (q *Queries) ListPrograms(ctx context.Context, arg ListProgramsParams) ([]Program, error) {
-	rows, err := q.db.Query(ctx, listPrograms, arg.Limit, arg.Offset)
+	rows, err := q.db.Query(ctx, listPrograms,
+		arg.DegreeID,
+		arg.Status,
+		arg.FieldOfStudyID,
+		arg.CatalogType,
+		arg.Offset,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +401,25 @@ func (q *Queries) ListPrograms(ctx context.Context, arg ListProgramsParams) ([]P
 			&i.UpdatedAt,
 			&i.Excerpt,
 			&i.CareerOptions,
+			&i.Slug,
+			&i.CatalogType,
+			&i.FieldOfStudyID,
+			&i.AlsoKnownAs,
+			&i.CareerTags,
+			&i.TypicalDurationNote,
+			&i.NamedDegreeCountries,
+			&i.CurriculumBody,
+			&i.CurriculumBodyUrl,
+			&i.CoverImage,
+			&i.CoverImageAlt,
+			&i.OgImage,
+			&i.SeoTitle,
+			&i.SeoDescription,
+			&i.Noindex,
+			&i.Status,
+			&i.Faqs,
+			&i.Sources,
+			&i.LastVerifiedOn,
 		); err != nil {
 			return nil, err
 		}
@@ -177,22 +431,19 @@ func (q *Queries) ListPrograms(ctx context.Context, arg ListProgramsParams) ([]P
 	return items, nil
 }
 
-const listProgramsByDegree = `-- name: ListProgramsByDegree :many
-SELECT id, title, description, degree_id, created_at, updated_at, excerpt, career_options
-FROM programs
-WHERE degree_id = $1
-ORDER BY title
-LIMIT $2 OFFSET $3
+const listRelatedPrograms = `-- name: ListRelatedPrograms :many
+SELECT p.id, p.title, p.description, p.degree_id, p.created_at, p.updated_at, p.excerpt, p.career_options, p.slug, p.catalog_type, p.field_of_study_id, p.also_known_as, p.career_tags, p.typical_duration_note, p.named_degree_countries, p.curriculum_body, p.curriculum_body_url, p.cover_image, p.cover_image_alt, p.og_image, p.seo_title, p.seo_description, p.noindex, p.status, p.faqs, p.sources, p.last_verified_on FROM programs p
+WHERE p.id IN (
+    SELECT related_program_id FROM program_related_programs r1 WHERE r1.program_id = $1
+    UNION
+    SELECT r2.program_id FROM program_related_programs r2 WHERE r2.related_program_id = $1
+)
+ORDER BY p.title
 `
 
-type ListProgramsByDegreeParams struct {
-	DegreeID string
-	Limit    int32
-	Offset   int32
-}
-
-func (q *Queries) ListProgramsByDegree(ctx context.Context, arg ListProgramsByDegreeParams) ([]Program, error) {
-	rows, err := q.db.Query(ctx, listProgramsByDegree, arg.DegreeID, arg.Limit, arg.Offset)
+// Related links are read in both directions.
+func (q *Queries) ListRelatedPrograms(ctx context.Context, programID string) ([]Program, error) {
+	rows, err := q.db.Query(ctx, listRelatedPrograms, programID)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +460,25 @@ func (q *Queries) ListProgramsByDegree(ctx context.Context, arg ListProgramsByDe
 			&i.UpdatedAt,
 			&i.Excerpt,
 			&i.CareerOptions,
+			&i.Slug,
+			&i.CatalogType,
+			&i.FieldOfStudyID,
+			&i.AlsoKnownAs,
+			&i.CareerTags,
+			&i.TypicalDurationNote,
+			&i.NamedDegreeCountries,
+			&i.CurriculumBody,
+			&i.CurriculumBodyUrl,
+			&i.CoverImage,
+			&i.CoverImageAlt,
+			&i.OgImage,
+			&i.SeoTitle,
+			&i.SeoDescription,
+			&i.Noindex,
+			&i.Status,
+			&i.Faqs,
+			&i.Sources,
+			&i.LastVerifiedOn,
 		); err != nil {
 			return nil, err
 		}
@@ -222,33 +492,97 @@ func (q *Queries) ListProgramsByDegree(ctx context.Context, arg ListProgramsByDe
 
 const updateProgram = `-- name: UpdateProgram :one
 UPDATE programs
-SET title = $2,
-    description = $3,
-    excerpt = $4,
-    career_options = $5,
-    degree_id = $6,
+SET title = $1,
+    description = $2,
+    excerpt = $3,
+    career_options = $4,
+    degree_id = $5,
+    slug = COALESCE($6::text, slug),
+    catalog_type = COALESCE($7::text, catalog_type),
+    field_of_study_id = CASE WHEN $8::bool THEN $9::uuid ELSE field_of_study_id END,
+    also_known_as = COALESCE($10::text[], also_known_as),
+    career_tags = COALESCE($11::text[], career_tags),
+    typical_duration_note = COALESCE($12::text, typical_duration_note),
+    named_degree_countries = COALESCE($13::text[], named_degree_countries),
+    curriculum_body = COALESCE($14::text, curriculum_body),
+    curriculum_body_url = COALESCE($15::text, curriculum_body_url),
+    cover_image = COALESCE($16::text, cover_image),
+    cover_image_alt = COALESCE($17::text, cover_image_alt),
+    og_image = COALESCE($18::text, og_image),
+    seo_title = COALESCE($19::text, seo_title),
+    seo_description = COALESCE($20::text, seo_description),
+    noindex = COALESCE($21::bool, noindex),
+    status = COALESCE($22::text, status),
+    faqs = COALESCE($23::jsonb, faqs),
+    sources = COALESCE($24::jsonb, sources),
+    last_verified_on = CASE WHEN $25::bool THEN $26::date ELSE last_verified_on END,
     updated_at = NOW()
-WHERE id = $1
-RETURNING id, title, description, degree_id, created_at, updated_at, excerpt, career_options
+WHERE id = $27
+RETURNING id, title, description, degree_id, created_at, updated_at, excerpt, career_options, slug, catalog_type, field_of_study_id, also_known_as, career_tags, typical_duration_note, named_degree_countries, curriculum_body, curriculum_body_url, cover_image, cover_image_alt, og_image, seo_title, seo_description, noindex, status, faqs, sources, last_verified_on
 `
 
 type UpdateProgramParams struct {
-	ID            string
-	Title         string
-	Description   string
-	Excerpt       *string
-	CareerOptions *string
-	DegreeID      string
+	Title                string
+	Description          string
+	Excerpt              *string
+	CareerOptions        *string
+	DegreeID             string
+	Slug                 *string
+	CatalogType          *string
+	SetFieldOfStudy      bool
+	FieldOfStudyID       pgtype.UUID
+	AlsoKnownAs          []string
+	CareerTags           []string
+	TypicalDurationNote  *string
+	NamedDegreeCountries []string
+	CurriculumBody       *string
+	CurriculumBodyUrl    *string
+	CoverImage           *string
+	CoverImageAlt        *string
+	OgImage              *string
+	SeoTitle             *string
+	SeoDescription       *string
+	Noindex              *bool
+	Status               *string
+	Faqs                 []byte
+	Sources              []byte
+	SetLastVerifiedOn    bool
+	LastVerifiedOn       pgtype.Date
+	ID                   string
 }
 
+// The five original fields are always written. Every newer field is only
+// written when sent (NULL = leave unchanged), so the old admin form keeps
+// working.
 func (q *Queries) UpdateProgram(ctx context.Context, arg UpdateProgramParams) (Program, error) {
 	row := q.db.QueryRow(ctx, updateProgram,
-		arg.ID,
 		arg.Title,
 		arg.Description,
 		arg.Excerpt,
 		arg.CareerOptions,
 		arg.DegreeID,
+		arg.Slug,
+		arg.CatalogType,
+		arg.SetFieldOfStudy,
+		arg.FieldOfStudyID,
+		arg.AlsoKnownAs,
+		arg.CareerTags,
+		arg.TypicalDurationNote,
+		arg.NamedDegreeCountries,
+		arg.CurriculumBody,
+		arg.CurriculumBodyUrl,
+		arg.CoverImage,
+		arg.CoverImageAlt,
+		arg.OgImage,
+		arg.SeoTitle,
+		arg.SeoDescription,
+		arg.Noindex,
+		arg.Status,
+		arg.Faqs,
+		arg.Sources,
+		arg.SetLastVerifiedOn,
+		arg.LastVerifiedOn,
+		arg.ID,
 	)
 	var i Program
 	err := row.Scan(
@@ -260,6 +594,25 @@ func (q *Queries) UpdateProgram(ctx context.Context, arg UpdateProgramParams) (P
 		&i.UpdatedAt,
 		&i.Excerpt,
 		&i.CareerOptions,
+		&i.Slug,
+		&i.CatalogType,
+		&i.FieldOfStudyID,
+		&i.AlsoKnownAs,
+		&i.CareerTags,
+		&i.TypicalDurationNote,
+		&i.NamedDegreeCountries,
+		&i.CurriculumBody,
+		&i.CurriculumBodyUrl,
+		&i.CoverImage,
+		&i.CoverImageAlt,
+		&i.OgImage,
+		&i.SeoTitle,
+		&i.SeoDescription,
+		&i.Noindex,
+		&i.Status,
+		&i.Faqs,
+		&i.Sources,
+		&i.LastVerifiedOn,
 	)
 	return i, err
 }

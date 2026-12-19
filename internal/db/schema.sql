@@ -1897,3 +1897,176 @@ ALTER TABLE ONLY public.scholarship_related_scholarships
 ALTER TABLE ONLY public.scholarship_related_scholarships
     ADD CONSTRAINT scholarship_related_scholarships_scholarship_id_fkey FOREIGN KEY (scholarship_id) REFERENCES public.scholarships(id) ON DELETE CASCADE;
 
+
+
+--
+-- 20261219000001_institution_programs (DDL only; see the migration for data changes).
+-- The new columns on universities, colleges, degree_levels (position) and
+-- majors (broad_field_code) are left out on purpose: they are read and
+-- written with plain SQL in internal/profilefields and internal/taxonomy, and
+-- adding them here would change the generated row types the existing
+-- queries scan into.
+--
+
+CREATE TABLE IF NOT EXISTS field_of_study_broad (
+    code CHAR(2) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE
+);
+
+ALTER TABLE programs
+    ADD COLUMN IF NOT EXISTS slug VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS catalog_type VARCHAR(30) NOT NULL DEFAULT 'general_subject',
+    ADD COLUMN IF NOT EXISTS field_of_study_id UUID REFERENCES majors(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS also_known_as TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS career_tags TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS typical_duration_note TEXT,
+    ADD COLUMN IF NOT EXISTS named_degree_countries TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS curriculum_body VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS curriculum_body_url VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS cover_image VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS cover_image_alt VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS og_image VARCHAR(500),
+    ADD COLUMN IF NOT EXISTS seo_title VARCHAR(70),
+    ADD COLUMN IF NOT EXISTS seo_description VARCHAR(160),
+    ADD COLUMN IF NOT EXISTS noindex BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'published',
+    ADD COLUMN IF NOT EXISTS faqs JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS last_verified_on DATE;
+
+ALTER TABLE programs
+    ADD CONSTRAINT programs_catalog_type_check CHECK (catalog_type IN ('general_subject', 'named_national_degree')),
+    ADD CONSTRAINT programs_status_check CHECK (status IN ('draft', 'published', 'archived')),
+    ADD CONSTRAINT programs_faqs_is_array CHECK (jsonb_typeof(faqs) = 'array'),
+    ADD CONSTRAINT programs_sources_is_array CHECK (jsonb_typeof(sources) = 'array');
+
+ALTER TABLE programs ALTER COLUMN slug SET NOT NULL;
+
+ALTER TABLE programs ADD CONSTRAINT programs_slug_key UNIQUE (slug);
+
+CREATE INDEX IF NOT EXISTS idx_programs_field_of_study_id ON programs(field_of_study_id);
+
+CREATE INDEX IF NOT EXISTS idx_programs_also_known_as ON programs USING gin (also_known_as);
+
+CREATE TABLE IF NOT EXISTS program_slug_redirects (
+    old_slug VARCHAR(255) PRIMARY KEY,
+    program_id UUID NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_program_slug_redirects_program_id ON program_slug_redirects(program_id);
+
+CREATE TABLE IF NOT EXISTS program_related_programs (
+    program_id UUID NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    related_program_id UUID NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    PRIMARY KEY (program_id, related_program_id),
+    CONSTRAINT program_related_not_self CHECK (program_id <> related_program_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_program_related_programs_related ON program_related_programs(related_program_id);
+
+CREATE TABLE IF NOT EXISTS institution_programs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    university_id UUID REFERENCES universities(id) ON DELETE CASCADE,
+    college_id UUID REFERENCES colleges(id) ON DELETE CASCADE,
+    catalog_program_id UUID REFERENCES programs(id) ON DELETE SET NULL,
+    parent_program_id UUID REFERENCES institution_programs(id) ON DELETE SET NULL,
+
+    official_name VARCHAR(255) NOT NULL,
+    slug VARCHAR(255) NOT NULL,
+    credential VARCHAR(100),
+    awarding_body VARCHAR(255),
+    awarding_university_id UUID REFERENCES universities(id) ON DELETE SET NULL,
+
+    degree_level_id UUID REFERENCES degree_levels(id) ON DELETE SET NULL,
+    field_of_study_id UUID REFERENCES majors(id) ON DELETE SET NULL,
+    duration_value NUMERIC(5,1),
+    duration_unit VARCHAR(10),
+    part_time_duration_value NUMERIC(5,1),
+    part_time_duration_unit VARCHAR(10),
+    study_modes TEXT[] NOT NULL DEFAULT '{}',
+    formats TEXT[] NOT NULL DEFAULT '{}',
+    campuses TEXT[] NOT NULL DEFAULT '{}',
+    languages TEXT[] NOT NULL DEFAULT '{}',
+    specialisations TEXT[] NOT NULL DEFAULT '{}',
+
+    intakes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    application_status VARCHAR(30),
+
+    fees JSONB NOT NULL DEFAULT '[]'::jsonb,
+    seats_per_intake INTEGER,
+
+    academic_requirements TEXT,
+    english_tests JSONB NOT NULL DEFAULT '[]'::jsonb,
+    other_tests JSONB NOT NULL DEFAULT '[]'::jsonb,
+    portfolio_required BOOLEAN NOT NULL DEFAULT FALSE,
+    interview_required BOOLEAN NOT NULL DEFAULT FALSE,
+    work_experience_required BOOLEAN NOT NULL DEFAULT FALSE,
+    requirements_note TEXT,
+
+    accreditations JSONB NOT NULL DEFAULT '[]'::jsonb,
+
+    description TEXT,
+    study_content TEXT,
+    career_tags TEXT[],
+
+    official_url VARCHAR(500),
+    apply_url VARCHAR(500),
+
+    faqs JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+    last_verified_on DATE,
+    supplied_by VARCHAR(30),
+
+    seo_title VARCHAR(70),
+    seo_description VARCHAR(160),
+    noindex BOOLEAN NOT NULL DEFAULT FALSE,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'draft',
+    review_note TEXT,
+    submitted_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMP WITH TIME ZONE,
+    published_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT institution_programs_one_owner CHECK ((university_id IS NULL) <> (college_id IS NULL)),
+    CONSTRAINT institution_programs_not_own_parent CHECK (parent_program_id IS NULL OR parent_program_id <> id),
+    CONSTRAINT institution_programs_status_check CHECK (status IN ('draft', 'pending_review', 'published', 'archived')),
+    CONSTRAINT institution_programs_duration_unit_check CHECK (duration_unit IS NULL OR duration_unit IN ('years', 'semesters', 'months', 'weeks')),
+    CONSTRAINT institution_programs_pt_duration_unit_check CHECK (part_time_duration_unit IS NULL OR part_time_duration_unit IN ('years', 'semesters', 'months', 'weeks')),
+    CONSTRAINT institution_programs_application_status_check CHECK (application_status IS NULL OR application_status IN ('accepting', 'closed', 'not_open_to_international')),
+    CONSTRAINT institution_programs_supplied_by_check CHECK (supplied_by IS NULL OR supplied_by IN ('fmu_research', 'institution_representative')),
+    CONSTRAINT institution_programs_intakes_is_array CHECK (jsonb_typeof(intakes) = 'array'),
+    CONSTRAINT institution_programs_fees_is_array CHECK (jsonb_typeof(fees) = 'array'),
+    CONSTRAINT institution_programs_english_is_array CHECK (jsonb_typeof(english_tests) = 'array'),
+    CONSTRAINT institution_programs_other_tests_is_array CHECK (jsonb_typeof(other_tests) = 'array'),
+    CONSTRAINT institution_programs_accreditations_is_array CHECK (jsonb_typeof(accreditations) = 'array'),
+    CONSTRAINT institution_programs_faqs_is_array CHECK (jsonb_typeof(faqs) = 'array'),
+    CONSTRAINT institution_programs_sources_is_array CHECK (jsonb_typeof(sources) = 'array')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_institution_programs_university_slug
+    ON institution_programs(university_id, slug) WHERE university_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_institution_programs_college_slug
+    ON institution_programs(college_id, slug) WHERE college_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_catalog ON institution_programs(catalog_program_id);
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_parent ON institution_programs(parent_program_id);
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_status ON institution_programs(status);
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_level ON institution_programs(degree_level_id);
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_intakes ON institution_programs USING gin (intakes jsonb_path_ops);
+
+CREATE INDEX IF NOT EXISTS idx_institution_programs_name_trgm ON institution_programs USING gin (official_name gin_trgm_ops);
+
+CREATE TABLE IF NOT EXISTS college_support_services (
+    college_id UUID NOT NULL REFERENCES colleges(id) ON DELETE CASCADE,
+    support_service_id UUID NOT NULL REFERENCES support_services(id) ON DELETE CASCADE,
+    PRIMARY KEY (college_id, support_service_id)
+);
