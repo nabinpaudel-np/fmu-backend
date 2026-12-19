@@ -15,7 +15,22 @@
 --
 -- Everything is additive: old columns stay so the current admin forms keep
 -- working while the frontend moves over.
+--
+-- No data is lost. No column or table is dropped, and no existing value is
+-- cleared. The only existing values changed are a few lookup names and the
+-- titles of the first catalog programs. Before anything changes, full copies
+-- of those four tables are saved in backup_20261219_* tables, which nothing
+-- removes. Renamed program titles are also kept in also_known_as.
 -- =====================================================
+
+-- =====================================================
+-- 0. BACKUPS (taken once; a re-run keeps the first copy)
+-- =====================================================
+
+CREATE TABLE IF NOT EXISTS backup_20261219_degree_levels AS SELECT * FROM degree_levels;
+CREATE TABLE IF NOT EXISTS backup_20261219_majors AS SELECT * FROM majors;
+CREATE TABLE IF NOT EXISTS backup_20261219_support_services AS SELECT * FROM support_services;
+CREATE TABLE IF NOT EXISTS backup_20261219_programs AS SELECT * FROM programs;
 
 -- =====================================================
 -- 1. SHARED LOOKUPS
@@ -224,7 +239,9 @@ BEGIN
     UPDATE programs SET
         title = new_title,
         catalog_type = new_type,
-        also_known_as = (SELECT ARRAY(SELECT DISTINCT unnest(also_known_as || aliases))),
+        -- The old title stays searchable as an alias.
+        also_known_as = (SELECT ARRAY(SELECT DISTINCT x FROM unnest(also_known_as || aliases ||
+            CASE WHEN p.title <> new_title THEN ARRAY[p.title] ELSE ARRAY[]::TEXT[] END) x)),
         field_of_study_id = COALESCE(field_of_study_id, (SELECT id FROM majors WHERE name = subject)),
         updated_at = NOW()
     WHERE id = p.id;
@@ -490,12 +507,9 @@ UPDATE colleges SET ownership = CASE
 WHERE ownership IS NULL;
 UPDATE colleges SET institution_category = 'college' WHERE institution_category IS NULL;
 
--- Placeholder phone numbers ("+000 000 0000") never reach a page.
-UPDATE universities SET contact_phone = NULL WHERE contact_phone ~ '^[+0\s\-().]*$';
-UPDATE colleges SET contact_phone = NULL WHERE contact_phone ~ '^[+0\s\-().]*$';
-
--- A campus setting typed into campus size moves to campus setting.
-UPDATE universities SET campus_setting = COALESCE(NULLIF(campus_setting, ''), initcap(campus_size)), campus_size = NULL
-WHERE lower(trim(campus_size)) IN ('urban', 'suburban', 'rural');
-UPDATE colleges SET campus_setting = COALESCE(NULLIF(campus_setting, ''), initcap(campus_size)), campus_size = NULL
-WHERE lower(trim(campus_size)) IN ('urban', 'suburban', 'rural');
+-- A campus setting typed into campus size is copied to campus setting when
+-- that is empty. campus_size itself is left untouched.
+UPDATE universities SET campus_setting = initcap(trim(campus_size))
+WHERE lower(trim(campus_size)) IN ('urban', 'suburban', 'rural') AND COALESCE(campus_setting, '') = '';
+UPDATE colleges SET campus_setting = initcap(trim(campus_size))
+WHERE lower(trim(campus_size)) IN ('urban', 'suburban', 'rural') AND COALESCE(campus_setting, '') = '';
