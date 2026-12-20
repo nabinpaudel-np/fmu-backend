@@ -212,3 +212,21 @@ func TestSyncDerivedFundingType(t *testing.T) {
 func sqlcScholarshipWith(coverage []byte, fundingType *string) sqlc.Scholarship {
 	return sqlc.Scholarship{Coverage: coverage, FundingType: fundingType}
 }
+
+func TestParseSort(t *testing.T) {
+	cases := map[string]string{
+		"deadline_asc":   "s.application_deadline ASC NULLS LAST, s.created_at DESC",
+		" Deadline_Desc": "s.application_deadline DESC NULLS LAST, s.created_at DESC",
+		"":               "s.created_at DESC",
+		"title; DROP":    "s.created_at DESC",
+	}
+	for in, want := range cases {
+		f := ParseFilters(url.Values{"sort": {in}})
+		if got := f.orderBy(); got != want {
+			t.Errorf("sort=%q: got %q, want %q", in, got, want)
+		}
+		if !f.Empty() {
+			t.Errorf("sort=%q made the filters non-empty", in)
+		}
+	}
+}
