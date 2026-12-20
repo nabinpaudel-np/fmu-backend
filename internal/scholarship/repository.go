@@ -281,8 +281,8 @@ func (r *scholarshipRepository) Get(ctx context.Context, q pagination.Query, f F
 
 	listArgs := append(append([]any{}, args...), q.Limit(), q.Offset())
 	listSQL := fmt.Sprintf(
-		"SELECT %s FROM scholarships s WHERE 1=1%s ORDER BY s.created_at DESC LIMIT $%d OFFSET $%d",
-		ListItemColumns, where, len(listArgs)-1, len(listArgs),
+		"SELECT %s FROM scholarships s WHERE 1=1%s ORDER BY %s LIMIT $%d OFFSET $%d",
+		ListItemColumns, where, f.orderBy(), len(listArgs)-1, len(listArgs),
 	)
 
 	rows, err := r.pool.Query(ctx, listSQL, listArgs...)

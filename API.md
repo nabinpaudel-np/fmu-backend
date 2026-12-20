@@ -3617,6 +3617,7 @@ All filters AND together; multi-value facets OR internally (match any). Unknown 
 | `is_popular`         | bool    | `is_popular = value`                                                 |
 | `is_featured`        | bool    | `is_featured = value`                                                |
 | `status`             | string  | Admin only: `draft` / `published` / `archived` / `all`              |
+| `sort`               | string  | `deadline_asc` (earliest deadline first) or `deadline_desc` (latest first). No-deadline rows come last either way; ties are newest first. Omitted or unknown → newest created first |
 
 **Example:**
 ```bash

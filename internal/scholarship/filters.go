@@ -65,6 +65,36 @@ type Filters struct {
 	Status     string
 	IsPopular  *bool
 	IsFeatured *bool
+
+	// Sort orders the list: "" (newest created first), SortDeadlineAsc or
+	// SortDeadlineDesc. It does not narrow the result, so Empty ignores it.
+	Sort string
+}
+
+const (
+	SortDeadlineAsc  = "deadline_asc"
+	SortDeadlineDesc = "deadline_desc"
+)
+
+// parseSort keeps a known ?sort= value; anything else means the default order.
+func parseSort(v string) string {
+	switch v = strings.ToLower(strings.TrimSpace(v)); v {
+	case SortDeadlineAsc, SortDeadlineDesc:
+		return v
+	}
+	return ""
+}
+
+// orderBy is the ORDER BY clause for the list. Scholarships with no deadline
+// come last in both directions; ties fall back to newest created first.
+func (f Filters) orderBy() string {
+	switch f.Sort {
+	case SortDeadlineAsc:
+		return "s.application_deadline ASC NULLS LAST, s.created_at DESC"
+	case SortDeadlineDesc:
+		return "s.application_deadline DESC NULLS LAST, s.created_at DESC"
+	}
+	return "s.created_at DESC"
 }
 
 func (f Filters) Empty() bool {
@@ -134,6 +164,7 @@ func ParseFilters(q url.Values) Filters {
 
 	f.IsPopular = parseBoolPtr(q.Get("is_popular"))
 	f.IsFeatured = parseBoolPtr(q.Get("is_featured"))
+	f.Sort = parseSort(q.Get("sort"))
 
 	return f
 }
