@@ -473,10 +473,10 @@ func decodeScholarshipRow(record []string, idx map[string]int, line int, status 
 			loc = l
 		}
 	}
-	req.ApplicationOpenDate = d.date("application_open_date", loc, false)
-	req.ApplicationDeadline = d.date("application_deadline", loc, true)
-	req.AwardNotificationDate = d.date("award_notification_date", loc, false)
-	req.CourseStartDate = d.date("course_start_date", loc, false)
+	req.ApplicationOpenDate = nullableTimeOf(d.date("application_open_date", loc, false))
+	req.ApplicationDeadline = nullableTimeOf(d.date("application_deadline", loc, true))
+	req.AwardNotificationDate = nullableTimeOf(d.date("award_notification_date", loc, false))
+	req.CourseStartDate = nullableTimeOf(d.date("course_start_date", loc, false))
 	req.DeadlineType = d.option("deadline_type", d.get("deadline_type"), deadlineTypeOptions)
 	req.DeadlineNote = d.get("deadline_note")
 	req.ApplicationStatusOverride = d.option("application_status_override", d.get("application_status_override"), applicationStatusOptions)
@@ -509,17 +509,19 @@ func decodeScholarshipRow(record []string, idx map[string]int, line int, status 
 
 	// Same checks as POST /scholarships.
 	req.normalize()
-	var verr error
-	if status == bulkimport.StatusDraft {
-		verr = validator.Validate.StructExcept(req, draftOptionalFields...)
-		if req.Title == "" {
-			d.fail("title", "", "is required")
+	verr := validator.Validate.Struct(req)
+	if req.Title == "" {
+		d.fail("title", "", "is required")
+	}
+	if req.Slug == "" {
+		d.fail("slug", "", "is required")
+	}
+	if status != bulkimport.StatusDraft {
+		for _, f := range missingForPublish(req.Title, req.Slug, req.Description, req.AwardAmount) {
+			if f != "title" && f != "slug" {
+				d.fail(f, "", "is required when status=published")
+			}
 		}
-		if req.Slug == "" {
-			d.fail("slug", "", "is required")
-		}
-	} else {
-		verr = validator.Validate.Struct(req)
 	}
 	var ves govalidator.ValidationErrors
 	if errors.As(verr, &ves) {
@@ -533,6 +535,8 @@ func decodeScholarshipRow(record []string, idx map[string]int, line int, status 
 	if req.FundingType == "" {
 		req.FundingType = deriveFundingType(req.Coverage)
 	}
+	// A CSV row has no form to come back to, so the cross-field rules stay
+	// strict here, drafts included.
 	for _, fe := range validatePageState(pageState{
 		Coverage:             req.Coverage,
 		FundingType:          req.FundingType,

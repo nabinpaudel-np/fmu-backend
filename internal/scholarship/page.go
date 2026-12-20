@@ -284,9 +284,10 @@ type RelatedProgramResponse struct {
 // --- normalisation + cross-field validation ---
 
 // FieldError is one cross-field problem, reported with the request field name.
+// It doubles as a save warning in ScholarshipResponse.Warnings.
 type FieldError struct {
-	Field   string
-	Message string
+	Field   string `json:"field"`
+	Message string `json:"message"`
 }
 
 // FieldErrors is returned by the service for rules the struct tags can't
@@ -360,7 +361,35 @@ type pageState struct {
 	DeadlineTimezone     string
 }
 
-// validatePageState checks the rules that span several fields.
+// fixPageState settles, in place, the cross-field cases that have one obvious
+// answer, so a save never fails on them, and says what it changed:
+//
+//   - nationality_scope "all" drops any listed countries;
+//   - funding_type "full" without tuition and living allowance both covered
+//     is re-derived from the coverage rows.
+func fixPageState(st *pageState) []FieldError {
+	var fixes []FieldError
+	if st.NationalityScope == NationalityAll && len(st.NationalityCountries) > 0 {
+		st.NationalityCountries = []string{}
+		fixes = append(fixes, FieldError{"nationality_countries",
+			`cleared, because nationality_scope is "all"`})
+	}
+	if st.FundingType == FundingFull {
+		if derived := deriveFundingType(st.Coverage); derived != FundingFull {
+			st.FundingType = derived
+			msg := `"full" needs tuition and living allowance both covered, so it was cleared`
+			if derived != "" {
+				msg = fmt.Sprintf(`"full" needs tuition and living allowance both covered, so it was set to %q`, derived)
+			}
+			fixes = append(fixes, FieldError{"funding_type", msg})
+		}
+	}
+	return fixes
+}
+
+// validatePageState checks the rules that span several fields. They block
+// publishing only; on a save they come back as warnings, because an admin may
+// be halfway through filling the fields in.
 func validatePageState(st pageState) FieldErrors {
 	var errs FieldErrors
 

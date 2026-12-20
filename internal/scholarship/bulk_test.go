@@ -58,7 +58,7 @@ func TestParseScholarshipCSV_HappyPath(t *testing.T) {
 	}
 	brussels, _ := time.LoadLocation("Europe/Brussels")
 	want := time.Date(2027, 1, 15, 23, 59, 59, 0, brussels)
-	if req.ApplicationDeadline == nil || !req.ApplicationDeadline.Equal(want) {
+	if !req.ApplicationDeadline.Valid || !req.ApplicationDeadline.Time.Equal(want) {
 		t.Errorf("deadline = %v, want %v", req.ApplicationDeadline, want)
 	}
 	if !req.IsRenewable || req.AwardMin != 5000 || req.AwardMax != 20000 || len(req.Sources) != 2 {
