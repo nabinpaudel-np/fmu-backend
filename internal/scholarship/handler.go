@@ -113,28 +113,17 @@ func writeMutationError(w http.ResponseWriter, err error) {
 	response.Error(w, http.StatusInternalServerError, "something went wrong")
 }
 
-// draftOptionalFields are the `required` create fields a draft may omit (Go
-// field names, which is what StructExcept matches on).
-var draftOptionalFields = []string{"Title", "Slug", "Description", "AwardAmount"}
-
 func (h *ScholarshipHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req CreateScholarshipRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "invalid request body")
+	if details := decodeBody(r, &req); details != nil {
+		response.ValidationError(w, http.StatusBadRequest, details)
 		return
 	}
 	req.normalize()
 
-	// Drafts skip the full required-field validation — only title + slug are
-	// required (enforced in the service). Publish re-validates before going live.
-	if req.Status != "draft" {
-		if err := validator.Validate.Struct(&req); err != nil {
-			response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
-			return
-		}
-	} else if err := validator.Validate.StructExcept(&req, draftOptionalFields...); err != nil {
-		// Drafts may leave required fields blank, but anything they do send
-		// still has to be valid (bad enum values would otherwise hit a DB CHECK).
+	// The tags only check the format of what was sent; which fields are
+	// required (title + slug to save, more to publish) is the service's call.
+	if err := validator.Validate.Struct(&req); err != nil {
 		response.ValidationError(w, http.StatusBadRequest, validator.GetValidationErrors(err))
 		return
 	}
@@ -151,8 +140,8 @@ func (h *ScholarshipHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	var req UpdateScholarshipRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "invalid request body")
+	if details := decodeBody(r, &req); details != nil {
+		response.ValidationError(w, http.StatusBadRequest, details)
 		return
 	}
 	req.normalize()
@@ -179,6 +168,15 @@ func (h *ScholarshipHandler) Publish(w http.ResponseWriter, r *http.Request) {
 			details := make([]response.ErrorDetail, 0, len(pubErr.Fields))
 			for _, f := range pubErr.Fields {
 				details = append(details, response.ErrorDetail{Field: f, Message: "required to publish"})
+			}
+			response.ValidationError(w, http.StatusBadRequest, details)
+			return
+		}
+		var fieldErrs FieldErrors
+		if errors.As(err, &fieldErrs) {
+			details := make([]response.ErrorDetail, 0, len(fieldErrs))
+			for _, fe := range fieldErrs {
+				details = append(details, response.ErrorDetail{Field: fe.Field, Message: fe.Message})
 			}
 			response.ValidationError(w, http.StatusBadRequest, details)
 			return

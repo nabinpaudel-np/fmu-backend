@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 
 	"fmu-backend/internal/bulkimport"
 	"fmu-backend/internal/db/sqlc"
@@ -36,13 +37,10 @@ func NewScholarshipService(repo ScholarshipRepository) ScholarshipService {
 }
 
 func (s *scholarshipService) Create(ctx context.Context, req *CreateScholarshipRequest) (*ScholarshipResponse, error) {
-	// Drafts only require title + slug. The CreateScholarshipRequest struct has
-	// `validate:"required"` on description/award_amount; for drafts those can be
-	// left blank and the publish endpoint re-validates before going public.
-	if req.Status == "draft" {
-		if err := validateDraftScholarship(req); err != nil {
-			return nil, err
-		}
+	// Any save needs title + slug. Everything else is checked only when the
+	// create also publishes (status "published", or no status).
+	if err := validateDraftScholarship(req); err != nil {
+		return nil, err
 	}
 
 	// Rich text editor output is sanitized on the server (overview and FAQ
@@ -56,15 +54,28 @@ func (s *scholarshipService) Create(ctx context.Context, req *CreateScholarshipR
 		req.FundingType = deriveFundingType(req.Coverage)
 	}
 
-	if fe := validatePageState(pageState{
+	st := pageState{
 		Coverage:             req.Coverage,
 		FundingType:          req.FundingType,
 		NationalityScope:     req.NationalityScope,
 		NationalityCountries: req.NationalityCountries,
 		DeadlineTimezone:     req.DeadlineTimezone,
-	}); len(fe) > 0 {
-		return nil, fe
 	}
+	warnings := fixPageState(&st)
+	req.FundingType = st.FundingType
+	req.NationalityCountries = st.NationalityCountries
+
+	problems := validatePageState(st)
+	if statusOrDefault(req.Status) == "published" {
+		var missing FieldErrors
+		for _, f := range missingForPublish(req.Title, req.Slug, req.Description, req.AwardAmount) {
+			missing = append(missing, FieldError{f, "is required to publish"})
+		}
+		if all := append(missing, problems...); len(all) > 0 {
+			return nil, all
+		}
+	}
+	warnings = append(warnings, beforePublish(problems)...)
 
 	row, err := s.repo.Create(ctx, toCreateScholarshipParams(req), lookupIDs{
 		EducationLevelIDs:     req.EducationLevelIDs,
@@ -78,7 +89,18 @@ func (s *scholarshipService) Create(ctx context.Context, req *CreateScholarshipR
 		log.Default().Printf("failed to create scholarship: %v", err)
 		return nil, err
 	}
-	return toScholarshipResponse(row), nil
+	res := toScholarshipResponse(row)
+	res.Warnings = warnings
+	return res, nil
+}
+
+// beforePublish turns cross-field problems into save warnings.
+func beforePublish(problems FieldErrors) []FieldError {
+	out := make([]FieldError, len(problems))
+	for i, p := range problems {
+		out[i] = FieldError{p.Field, p.Message + " (fix before publishing)"}
+	}
+	return out
 }
 
 func validateDraftScholarship(req *CreateScholarshipRequest) error {
@@ -96,15 +118,34 @@ func validateDraftScholarship(req *CreateScholarshipRequest) error {
 }
 
 func (s *scholarshipService) Update(ctx context.Context, id string, req *UpdateScholarshipRequest) (*ScholarshipResponse, error) {
+	if (req.Title != nil && *req.Title == "") || (req.Slug != nil && *req.Slug == "") {
+		var missing []string
+		if req.Title != nil && *req.Title == "" {
+			missing = append(missing, "title")
+		}
+		if req.Slug != nil && *req.Slug == "" {
+			missing = append(missing, "slug")
+		}
+		return nil, &errs.PublishValidationError{Fields: missing}
+	}
+
+	var warnings []FieldError
 	if req.touchesPageState() {
 		current, err := s.repo.GetByID(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		syncDerivedFundingType(current, req)
-		if fe := validatePageState(mergePageState(current, req)); len(fe) > 0 {
-			return nil, fe
+		st := mergePageState(current, req)
+		before := st
+		warnings = fixPageState(&st)
+		if st.FundingType != before.FundingType {
+			req.FundingType = &st.FundingType
 		}
+		if len(st.NationalityCountries) != len(before.NationalityCountries) {
+			req.NationalityCountries = &st.NationalityCountries
+		}
+		warnings = append(warnings, beforePublish(validatePageState(st))...)
 	}
 
 	req.Overview = richtext.SanitizePtr(req.Overview)
@@ -118,7 +159,9 @@ func (s *scholarshipService) Update(ctx context.Context, id string, req *UpdateS
 		log.Default().Printf("failed to update scholarship %s: %v", id, err)
 		return nil, err
 	}
-	return toScholarshipResponse(row), nil
+	res := toScholarshipResponse(row)
+	res.Warnings = warnings
+	return res, nil
 }
 
 func (s *scholarshipService) Delete(ctx context.Context, id string) error {
@@ -253,15 +296,20 @@ func syncDerivedFundingType(current sqlc.Scholarship, req *UpdateScholarshipRequ
 	req.FundingType = &derived
 }
 
+// rowPageState is the cross-validated fields of a stored row.
+func rowPageState(row sqlc.Scholarship) pageState {
+	return pageState{
+		Coverage:             unmarshalJSONList[CoverageItem](row.Coverage),
+		FundingType:          derefString(row.FundingType),
+		NationalityScope:     derefString(row.NationalityScope),
+		NationalityCountries: row.NationalityCountries,
+		DeadlineTimezone:     derefString(row.DeadlineTimezone),
+	}
+}
+
 // mergePageState overlays a PATCH on the stored row.
 func mergePageState(current sqlc.Scholarship, req *UpdateScholarshipRequest) pageState {
-	st := pageState{
-		Coverage:             unmarshalJSONList[CoverageItem](current.Coverage),
-		FundingType:          derefString(current.FundingType),
-		NationalityScope:     derefString(current.NationalityScope),
-		NationalityCountries: current.NationalityCountries,
-		DeadlineTimezone:     derefString(current.DeadlineTimezone),
-	}
+	st := rowPageState(current)
 	if req.Coverage != nil {
 		st.Coverage = *req.Coverage
 	}
@@ -301,6 +349,9 @@ func (s *scholarshipService) Publish(ctx context.Context, id string) (*Scholarsh
 	if missing := requiredFieldsForScholarshipPublish(row); len(missing) > 0 {
 		return nil, &errs.PublishValidationError{Fields: missing}
 	}
+	if fe := validatePageState(rowPageState(row)); len(fe) > 0 {
+		return nil, fe
+	}
 	published, err := s.repo.Publish(ctx, id)
 	if err != nil {
 		log.Default().Printf("publish scholarship %s: %v", id, err)
@@ -313,18 +364,18 @@ func (s *scholarshipService) Publish(ctx context.Context, id string) (*Scholarsh
 // CreateScholarshipRequest: a public scholarship must have title, slug,
 // description, and award_amount.
 func requiredFieldsForScholarshipPublish(sc sqlc.Scholarship) []string {
+	return missingForPublish(sc.Title, sc.Slug, sc.Description, sc.AwardAmount)
+}
+
+// missingForPublish lists the fields a public scholarship must have.
+func missingForPublish(title, slug, description, awardAmount string) []string {
 	var missing []string
-	if sc.Title == "" {
-		missing = append(missing, "title")
-	}
-	if sc.Slug == "" {
-		missing = append(missing, "slug")
-	}
-	if sc.Description == "" {
-		missing = append(missing, "description")
-	}
-	if sc.AwardAmount == "" {
-		missing = append(missing, "award_amount")
+	for _, f := range []struct{ name, v string }{
+		{"title", title}, {"slug", slug}, {"description", description}, {"award_amount", awardAmount},
+	} {
+		if strings.TrimSpace(f.v) == "" {
+			missing = append(missing, f.name)
+		}
 	}
 	return missing
 }

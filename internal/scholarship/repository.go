@@ -301,7 +301,7 @@ func (r *scholarshipRepository) Get(ctx context.Context, q pagination.Query, f F
 // ListItemColumns is the SELECT list for ScholarshipListItem over the alias
 // "s". Shared with the favorites list so both cards carry the same fields;
 // pair it with ScanListItem.
-const ListItemColumns = `s.id, s.title, s.slug, s.award_amount,
+const ListItemColumns = `s.id, s.title, s.slug, s.description, s.award_amount,
     COALESCE(s.logo, '') AS logo,
     COALESCE(s.provider_type, '') AS provider_type,
     COALESCE(s.provider_name, '') AS provider_name,
@@ -325,7 +325,7 @@ func ScanListItem(rows pgx.Rows) (ScholarshipListItem, error) {
 	var s ScholarshipListItem
 	var coverage []byte
 	if err := rows.Scan(
-		&s.ID, &s.Title, &s.Slug, &s.AwardAmount,
+		&s.ID, &s.Title, &s.Slug, &s.Description, &s.AwardAmount,
 		&s.Logo, &s.ProviderType, &s.ProviderName, &s.Country,
 		&s.ApplicationDeadline, &s.MinGpa,
 		&s.RequiresFinancialNeed, &s.EssayRequired, &s.IsRenewable,
@@ -585,13 +585,13 @@ func (r *scholarshipRepository) Patch(ctx context.Context, id string, req *Updat
 		addSet("city", *req.City)
 	}
 	if req.ApplicationOpenDate != nil {
-		addSet("application_open_date", *req.ApplicationOpenDate)
+		addSet("application_open_date", req.ApplicationOpenDate.sqlValue())
 	}
 	if req.ApplicationDeadline != nil {
-		addSet("application_deadline", *req.ApplicationDeadline)
+		addSet("application_deadline", req.ApplicationDeadline.sqlValue())
 	}
 	if req.AwardNotificationDate != nil {
-		addSet("award_notification_date", *req.AwardNotificationDate)
+		addSet("award_notification_date", req.AwardNotificationDate.sqlValue())
 	}
 	if req.EssayRequired != nil {
 		addSet("essay_required", *req.EssayRequired)
@@ -603,7 +603,7 @@ func (r *scholarshipRepository) Patch(ctx context.Context, id string, req *Updat
 		addSet("recommendation_letters_required", *req.RecommendationLettersRequired)
 	}
 	if req.TranscriptRequirement != nil {
-		addSet("transcript_requirement", *req.TranscriptRequirement)
+		addSet("transcript_requirement", transcriptOrDefault(*req.TranscriptRequirement))
 	}
 	if req.PortfolioRequired != nil {
 		addSet("portfolio_required", *req.PortfolioRequired)
@@ -925,13 +925,15 @@ func addPagePatchSets(req *UpdateScholarshipRequest, addSet func(col string, val
 	setStr("language_requirement", req.LanguageRequirement)
 	setStr("other_requirements", req.OtherRequirements)
 
-	setStr("deadline_type", req.DeadlineType)
+	if req.DeadlineType != nil {
+		addSet("deadline_type", deadlineTypeOrDefault(*req.DeadlineType))
+	}
 	setNullable("deadline_timezone", req.DeadlineTimezone)
 	setStr("deadline_note", req.DeadlineNote)
 	setNullable("application_status_override", req.ApplicationStatusOverride)
 	setStr("intake", req.Intake)
 	if req.CourseStartDate != nil {
-		addSet("course_start_date", *req.CourseStartDate)
+		addSet("course_start_date", req.CourseStartDate.sqlValue())
 	}
 	setNullable("application_type", req.ApplicationType)
 	setList("how_to_apply_steps", req.HowToApplySteps)

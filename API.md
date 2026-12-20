@@ -3632,6 +3632,7 @@ curl 'http://localhost:3000/api/v1/scholarships?education_levels=undergraduate&m
         "id": "5d3b...-a1eb",
         "title": "STEM Excellence Scholarship",
         "slug": "stem-excellence-2026",
+        "description": "Annual award for undergraduates in STEM fields.",
         "award_amount": "$5,000",
         "logo": "",
         "provider_type": "Corporation",
@@ -3690,7 +3691,7 @@ Bundled reference data for the create/filter forms: `education_levels`, `demogra
 
 ### POST `/api/v1/scholarships`
 
-Create a scholarship. Send `"status": "draft"` to save a stub (only `title` + `slug` required); otherwise the full required-field set is enforced. `education_level_ids` / `major_ids` / `demographic_ids` must reference existing lookup rows, and `university_id` / `college_id` (if provided) must reference existing institutions.
+Create a scholarship. Any save needs only `title` + `slug`. Creating with `"status": "published"` (or no status) also publishes, so it runs the publish checks below and needs `description` + `award_amount` too. Every other field is optional, `""` means "no value", and format checks (URL, email, country, currency, time zone) only run on a non-empty value. See **Saving and publishing rules** under PATCH. `education_level_ids` / `major_ids` / `demographic_ids` must reference existing lookup rows, and `university_id` / `college_id` (if provided) must reference existing institutions.
 
 **Auth:** admin
 
@@ -3738,9 +3739,9 @@ curl -b cookies.txt -X POST http://localhost:3000/api/v1/scholarships \
 | `min_gpa`                         | number     | Optional, 0–5                                                        |
 | `requires_financial_need`         | bool       | Default `false`                                                      |
 | `country`, `state`, `city`        | string     | Optional geographic restriction                                     |
-| `application_open_date`           | timestamp  | Optional (RFC3339)                                                  |
-| `application_deadline`            | timestamp  | Optional (RFC3339)                                                  |
-| `award_notification_date`         | timestamp  | Optional (RFC3339)                                                  |
+| `application_open_date`           | timestamp  | Optional (RFC3339); `""` or `null` = no date                        |
+| `application_deadline`            | timestamp  | Optional (RFC3339); `""` or `null` = no date                        |
+| `award_notification_date`         | timestamp  | Optional (RFC3339); `""` or `null` = no date                        |
 | `essay_required`                  | bool       | Default `false`                                                     |
 | `essay_prompt`                    | text       | Optional                                                            |
 | `recommendation_letters_required` | int        | Default `0`                                                         |
@@ -3799,11 +3800,20 @@ Columns: `title, slug, description, overview, logo, cover_image, cover_image_alt
 
 Partial update. Omitted fields are unchanged. The `*_ids` association arrays are: omit = leave untouched, send `[]` or a list = replace the entire set.
 
+On any optional field, `""` clears it. That includes the four timestamps (`application_open_date`, `application_deadline`, `award_notification_date`, `course_start_date`): left out or `null` = unchanged, `""` = cleared, RFC 3339 = set. `title` and `slug` can't be cleared.
+
 **Auth:** admin
+
+#### Saving and publishing rules
+
+- **Any save** (create or PATCH, draft or not) needs `title` and `slug`. Publishing also needs `description` and `award_amount`.
+- **Cross-field rules never block a save.** Two have an obvious fix and are applied on save: `nationality_scope: "all"` drops `nationality_countries`, and `funding_type: "full"` without tuition and living allowance both covered is re-derived from `coverage`. The others (an "other" coverage row with no note, a coverage item listed twice, countries without `only`/`except`, `only`/`except` without countries, an unknown `deadline_timezone`) are checked at publish.
+- A successful create or PATCH returns `warnings: [{field, message}]` next to the saved row, listing what was fixed and what still blocks publishing. The key is left out when there is nothing to say.
+- **A body that can't be decoded names the field:** `400 { "errors": [{ "field": "course_start_date", "message": "must be a timestamp like 2027-01-15T17:00:00Z, or \"\" to clear it" }] }`. Wrong types read e.g. `{ "field": "number_of_awards", "message": "must be a whole number, not string" }`; malformed JSON uses `"field": "body"`.
 
 ### POST `/api/v1/scholarships/{id}/publish`
 
-Re-validates the required fields (`title`, `slug`, `description`, `award_amount`) and flips `status` to `published`. Returns `400` with the missing fields if any are blank.
+Re-validates the required fields (`title`, `slug`, `description`, `award_amount`) and the cross-field rules, then flips `status` to `published`. Returns `400` with `errors: [{field, message}]` for whatever blocks it.
 
 **Auth:** admin
 
